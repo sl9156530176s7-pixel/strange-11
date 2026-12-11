@@ -1,0 +1,6 @@
+{
+  "name": "STRANGE 11",
+  "description": "STRANGE 11 – Next Generation Personal AI Assistant by STRANGE CREATION. Beyond Commands. Beyond Intelligence.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
