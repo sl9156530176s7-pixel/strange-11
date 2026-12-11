@@ -38,6 +38,7 @@ export type WorkspaceTab =
   | 'files'
   | 'documents'
   | 'coding'
+  | 'image_studio'
   | 'creative'
   | 'data'
   | 'memory'
@@ -372,6 +373,75 @@ export interface ServiceCapabilities {
   externalProviders: Array<{ id: AIProviderId; name: string; connected: boolean; envVar: string }>;
 }
 
+export type ImageStyleId =
+  | 'ultra-realistic'
+  | 'cinematic'
+  | '3d-realistic'
+  | 'anime'
+  | 'digital-art'
+  | 'fantasy'
+  | 'architecture'
+  | 'portrait'
+  | 'product'
+  | 'landscape'
+  | 'concept-art'
+  | 'minimalist'
+  | 'surrealism';
+
+export type ImageAspectRatio = '1:1' | '3:4' | '16:9' | '21:9' | '4:3' | '9:16';
+
+export type ImageResolutionId = 'standard' | '1K' | '2K' | '4K';
+
+export type ImageProviderId =
+  | 'gemini'
+  | 'openai'
+  | 'openrouter'
+  | 'stability'
+  | 'huggingface';
+
+export interface ImageModelDescriptor {
+  id: string;
+  name: string;
+  provider: ImageProviderId;
+  providerLabel: string;
+  description: string;
+  supportsEditing: boolean;
+  supportsReferenceImage: boolean;
+  supportedAspectRatios: ImageAspectRatio[];
+  supportedResolutions: ImageResolutionId[];
+  maxBatchCount: number;
+  configured: boolean;
+  verifiedConnected: boolean;
+  requiresEnvKey: string;
+  note?: string;
+}
+
+export interface GeneratedImageItem {
+  id: string;
+  prompt: string;
+  negativePrompt?: string;
+  compiledPrompt: string;
+  style: ImageStyleId;
+  aspectRatio: ImageAspectRatio;
+  resolution: ImageResolutionId;
+  lightingStyle?: string;
+  cameraStyle?: string;
+  colorPreference?: string;
+  compositionPreference?: string;
+  seed?: number;
+  modelId: string;
+  modelName: string;
+  provider: ImageProviderId;
+  mimeType: string;
+  isEdited?: boolean;
+  editInstruction?: string;
+  parentImageId?: string;
+  favorite: boolean;
+  createdAt: string;
+  latencyMs?: number;
+  notesText?: string;
+}
+
 export interface WorkspaceSnapshot {
   schemaVersion?: number;
   conversations: Conversation[];
@@ -383,6 +453,8 @@ export interface WorkspaceSnapshot {
   savedSources: SavedSourceItem[];
   codeFiles: CodeProjectFile[];
   creativeProjects: CreativeProjectItem[];
+  generatedImages?: GeneratedImageItem[];
   agentTasks: AgentTask[];
   settings: AppSettings;
 }
+

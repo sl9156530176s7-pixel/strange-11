@@ -50,6 +50,16 @@ import {
   isSupportedGeminiVoice,
   recordVoiceMetric,
 } from './server/ai/voiceCatalog.ts';
+import {
+  IMAGE_STYLE_DESCRIPTORS,
+  compileImagePrompt,
+  formatFriendlyImageError,
+  generateOrEditImageAsset,
+  getImageModelRegistry,
+  isValidImageAspectRatio,
+  isValidImageResolution,
+  isValidImageStyle,
+} from './server/ai/imageStudio.ts';
 import { buildSpreadsheetBuffer, parseUploadedFile } from './server/tools/fileProcessor.ts';
 import {
   analyzeYouTubeVideo,
@@ -60,6 +70,10 @@ import {
 import type {
   AIMode,
   ChatMessage,
+  GeneratedImageItem,
+  ImageAspectRatio,
+  ImageResolutionId,
+  ImageStyleId,
   LanguageCode,
   PersonalityId,
   UserAccount,
@@ -136,6 +150,15 @@ function requireVoiceAuth(req: Request, res: Response, next: NextFunction): void
   next();
 }
 
+function requireSessionAuth(req: Request, res: Response, next: NextFunction): void {
+  const r = req as unknown as AuthedRequest;
+  if (!r.account) {
+    res.status(401).json({ error: 'Authenticated workspace session required.' });
+    return;
+  }
+  next();
+}
+
 // Dedicated tighter rate limiter for expensive Voice TTS & Transcription endpoints
 const voiceRateBuckets = new Map<string, { count: number; resetAt: number }>();
 function voiceRateLimit(req: Request, res: Response, next: NextFunction): void {
@@ -151,6 +174,27 @@ function voiceRateLimit(req: Request, res: Response, next: NextFunction): void {
   if (bucket.count > 45) {
     res.status(429).json({
       error: 'Voice API rate limit exceeded (45 requests/min). Please wait briefly.',
+    });
+    return;
+  }
+  next();
+}
+
+// Dedicated rate limiter for Image Generation & Editing endpoints
+const imageRateBuckets = new Map<string, { count: number; resetAt: number }>();
+function imageRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const r = req as unknown as AuthedRequest;
+  const key = `${req.ip || 'unknown'}:${r.userId || 'anon'}`;
+  const now = Date.now();
+  const bucket = imageRateBuckets.get(key);
+  if (!bucket || bucket.resetAt < now) {
+    imageRateBuckets.set(key, { count: 1, resetAt: now + 60_000 });
+    return next();
+  }
+  bucket.count += 1;
+  if (bucket.count > 30) {
+    res.status(429).json({
+      error: 'Image Studio rate limit exceeded (30 requests/min). Please wait briefly.',
     });
     return;
   }
@@ -1683,35 +1727,27 @@ app.post('/api/creative/generate', async (req, res) => {
     };
 
     if (kind === 'raster_image') {
-      const caps = getServiceCapabilities();
-      if (!caps.rasterImageConfigured) {
-        return res.status(400).json({
-          error: 'Raster image generation requires a configured billing-enabled key or OPENAI_API_KEY on the server.',
+      const registry = getImageModelRegistry();
+      const firstConfigured = registry.find((m) => m.configured);
+      if (!firstConfigured) {
+        return res.status(503).json({
+          error: 'No raster image provider key is configured on the server.',
         });
       }
-      if (process.env.OPENAI_API_KEY?.trim()) {
-        const resp = await fetch('https://api.openai.com/v1/images/generations', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${process.env.OPENAI_API_KEY.trim()}`,
-          },
-          body: JSON.stringify({
-            model: 'dall-e-3',
-            prompt,
-            n: 1,
-            size: '1024x1024',
-            response_format: 'b64_json',
-          }),
+      try {
+        const out = await generateOrEditImageAsset({
+          modelId: firstConfigured.id,
+          compiledPrompt: prompt,
+          aspectRatio: '1:1',
+          resolution: firstConfigured.supportedResolutions[0] || 'standard',
         });
-        if (!resp.ok) throw new Error(`OpenAI Image error (${resp.status})`);
-        const json = (await resp.json()) as { data?: Array<{ b64_json?: string }> };
-        const b64 = json.data?.[0]?.b64_json;
-        if (!b64) throw new Error('No image returned');
         return res.json({
-          outputText: `Generated raster asset for: ${prompt}`,
-          imageDataUrl: `data:image/png;base64,${b64}`,
+          outputText: out.notesText || `Generated raster asset via ${firstConfigured.name} for: ${prompt}`,
+          imageDataUrl: `data:${out.mimeType};base64,${out.buffer.toString('base64')}`,
         });
+      } catch (imgErr) {
+        const friendly = formatFriendlyImageError(firstConfigured.id, imgErr);
+        return res.status(friendly.status).json({ error: friendly.message });
       }
     }
 
@@ -1782,6 +1818,354 @@ Return JSON with keys:
     res.json({ outputText: resp.text || '' });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Creative generation failed' });
+  }
+});
+
+// AI Image Generation Studio Routes
+app.get('/api/images/providers', (_req, res) => {
+  res.json({
+    models: getImageModelRegistry(),
+    styles: IMAGE_STYLE_DESCRIPTORS,
+  });
+});
+
+app.get('/api/images/gallery', requireSessionAuth, (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  const data = readUserData(r.userId);
+  res.json({ images: data.generatedImages || [] });
+});
+
+app.get('/api/images/file/:id', requireSessionAuth, (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  try {
+    const cleanId = safeId(String(req.params.id));
+    const data = readUserData(r.userId);
+    const meta = (data.generatedImages || []).find((img) => img.id === cleanId);
+    if (!meta) {
+      return res.status(404).json({ error: 'Generated image not found.' });
+    }
+    const bin = readUserBinaryFile(r.userId, cleanId);
+    if (!bin) {
+      return res.status(404).json({ error: 'Image binary payload missing.' });
+    }
+    const safeMime =
+      meta.mimeType === 'image/jpeg' || meta.mimeType === 'image/webp'
+        ? meta.mimeType
+        : 'image/png';
+    res.setHeader('Content-Type', safeMime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(bin);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid image request' });
+  }
+});
+
+app.post('/api/images/generate', requireSessionAuth, imageRateLimit, async (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  const body = req.body as {
+    prompt?: string;
+    negativePrompt?: string;
+    style?: string;
+    aspectRatio?: string;
+    resolution?: string;
+    count?: number;
+    modelId?: string;
+    lightingStyle?: string;
+    cameraStyle?: string;
+    colorPreference?: string;
+    compositionPreference?: string;
+    seed?: number;
+    referenceImageDataUrl?: string;
+    transparentBackground?: boolean;
+    useSearchGrounding?: boolean;
+  };
+
+  const prompt = (body.prompt || '').trim();
+  if (!prompt) {
+    return res.status(400).json({ error: 'Image prompt is required.' });
+  }
+  if (prompt.length > 2000) {
+    return res.status(400).json({ error: 'Image prompt must be 2000 characters or fewer.' });
+  }
+  if (body.referenceImageDataUrl && body.referenceImageDataUrl.length > 14 * 1024 * 1024) {
+    return res.status(413).json({ error: 'Reference image exceeds 10MB limit.' });
+  }
+
+  const style: ImageStyleId =
+    body.style && isValidImageStyle(body.style) ? body.style : 'ultra-realistic';
+  const aspectRatio: ImageAspectRatio =
+    body.aspectRatio && isValidImageAspectRatio(body.aspectRatio) ? body.aspectRatio : '1:1';
+  const resolution: ImageResolutionId =
+    body.resolution && isValidImageResolution(body.resolution) ? body.resolution : 'standard';
+
+  const registry = getImageModelRegistry();
+  const requestedModelId = body.modelId || 'gemini-3.1-flash-lite-image';
+  const model = registry.find((m) => m.id === requestedModelId);
+  if (!model) {
+    return res.status(400).json({ error: `Unsupported image model "${requestedModelId}".` });
+  }
+  if (!model.configured) {
+    return res.status(503).json({
+      error: `${model.name} is not configured on the server (${model.requiresEnvKey} missing).`,
+    });
+  }
+
+  const count = Math.max(1, Math.min(model.maxBatchCount, Number(body.count || 1) || 1));
+  const compiledPrompt = compileImagePrompt({
+    prompt,
+    negativePrompt: body.negativePrompt,
+    style,
+    lightingStyle: body.lightingStyle,
+    cameraStyle: body.cameraStyle,
+    colorPreference: body.colorPreference,
+    compositionPreference: body.compositionPreference,
+  });
+
+  const createdItems: Array<{ item: GeneratedImageItem; previewDataUrl: string }> = [];
+  let lastErr: unknown = null;
+
+  for (let i = 0; i < count; i++) {
+    const startMs = performance.now();
+    const iterSeed =
+      typeof body.seed === 'number' && Number.isFinite(body.seed)
+        ? Math.floor(body.seed) + i
+        : undefined;
+    try {
+      const output = await generateOrEditImageAsset({
+        modelId: model.id,
+        compiledPrompt,
+        aspectRatio,
+        resolution: model.supportedResolutions.includes(resolution)
+          ? resolution
+          : model.supportedResolutions[0],
+        seed: iterSeed,
+        referenceImageDataUrl: body.referenceImageDataUrl,
+        transparentBackground: Boolean(body.transparentBackground),
+        useSearchGrounding: Boolean(body.useSearchGrounding),
+      });
+      const latencyMs = Math.round(performance.now() - startMs);
+      const imageId = `img_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+      saveUserBinaryFile(r.userId, imageId, output.buffer);
+
+      const item: GeneratedImageItem = {
+        id: imageId,
+        prompt,
+        negativePrompt: body.negativePrompt?.trim() || undefined,
+        compiledPrompt,
+        style,
+        aspectRatio,
+        resolution: model.supportedResolutions.includes(resolution)
+          ? resolution
+          : model.supportedResolutions[0],
+        lightingStyle: body.lightingStyle?.trim() || undefined,
+        cameraStyle: body.cameraStyle?.trim() || undefined,
+        colorPreference: body.colorPreference?.trim() || undefined,
+        compositionPreference: body.compositionPreference?.trim() || undefined,
+        seed: iterSeed,
+        modelId: model.id,
+        modelName: model.name,
+        provider: model.provider,
+        mimeType: output.mimeType,
+        favorite: false,
+        createdAt: new Date().toISOString(),
+        latencyMs,
+        notesText: output.notesText,
+      };
+      createdItems.push({
+        item,
+        previewDataUrl: `data:${output.mimeType};base64,${output.buffer.toString('base64')}`,
+      });
+    } catch (err) {
+      lastErr = err;
+      break;
+    }
+  }
+
+  if (createdItems.length === 0) {
+    const friendly = formatFriendlyImageError(model.id, lastErr);
+    return res.status(friendly.status).json({
+      error: friendly.message,
+      requiresBillingUpgrade: friendly.requiresBillingUpgrade,
+      models: getImageModelRegistry(),
+    });
+  }
+
+  const data = readUserData(r.userId);
+  const existing = data.generatedImages || [];
+  data.generatedImages = [...createdItems.map((c) => c.item).reverse(), ...existing].slice(0, 120);
+  writeUserData(r.userId, data);
+
+  res.json({
+    images: createdItems.map((c) => ({ ...c.item, previewDataUrl: c.previewDataUrl })),
+    partialError: lastErr ? formatFriendlyImageError(model.id, lastErr).message : undefined,
+    models: getImageModelRegistry(),
+  });
+});
+
+app.post('/api/images/edit', requireSessionAuth, imageRateLimit, async (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  const body = req.body as {
+    instruction?: string;
+    sourceImageDataUrl?: string;
+    sourceImageId?: string;
+    style?: string;
+    aspectRatio?: string;
+    resolution?: string;
+    modelId?: string;
+    negativePrompt?: string;
+  };
+
+  const instruction = (body.instruction || '').trim();
+  if (!instruction) {
+    return res.status(400).json({ error: 'Natural language edit instruction is required.' });
+  }
+
+  let referenceDataUrl = body.sourceImageDataUrl?.trim() || '';
+  if (!referenceDataUrl && body.sourceImageId) {
+    try {
+      const cleanParentId = safeId(body.sourceImageId);
+      const data = readUserData(r.userId);
+      const parentMeta = (data.generatedImages || []).find((img) => img.id === cleanParentId);
+      if (parentMeta) {
+        const bin = readUserBinaryFile(r.userId, cleanParentId);
+        if (bin) {
+          referenceDataUrl = `data:${parentMeta.mimeType || 'image/png'};base64,${bin.toString('base64')}`;
+        }
+      }
+    } catch {
+      return res.status(400).json({ error: 'Invalid source image reference.' });
+    }
+  }
+
+  if (!referenceDataUrl) {
+    return res.status(400).json({ error: 'Upload or select a source image to edit.' });
+  }
+  if (referenceDataUrl.length > 14 * 1024 * 1024) {
+    return res.status(413).json({ error: 'Source image exceeds 10MB limit.' });
+  }
+
+  const registry = getImageModelRegistry();
+  const requestedModelId = body.modelId || 'gemini-3.1-flash-lite-image';
+  const model = registry.find((m) => m.id === requestedModelId);
+  if (!model) {
+    return res.status(400).json({ error: `Unsupported image model "${requestedModelId}".` });
+  }
+  if (!model.configured) {
+    return res.status(503).json({
+      error: `${model.name} is not configured on the server (${model.requiresEnvKey} missing).`,
+    });
+  }
+  if (!model.supportsEditing) {
+    return res.status(400).json({
+      error: `${model.name} does not support natural-language image editing. Switch to Gemini Image or OpenAI GPT Image 1.`,
+    });
+  }
+
+  const style: ImageStyleId | undefined =
+    body.style && isValidImageStyle(body.style) ? body.style : undefined;
+  const aspectRatio: ImageAspectRatio =
+    body.aspectRatio && isValidImageAspectRatio(body.aspectRatio) ? body.aspectRatio : '1:1';
+  const resolution: ImageResolutionId =
+    body.resolution && isValidImageResolution(body.resolution) ? body.resolution : 'standard';
+
+  const compiledPrompt = compileImagePrompt({
+    prompt: instruction,
+    negativePrompt: body.negativePrompt,
+    style,
+    isEdit: true,
+  });
+
+  const startMs = performance.now();
+  try {
+    const output = await generateOrEditImageAsset({
+      modelId: model.id,
+      compiledPrompt,
+      aspectRatio,
+      resolution: model.supportedResolutions.includes(resolution)
+        ? resolution
+        : model.supportedResolutions[0],
+      referenceImageDataUrl: referenceDataUrl,
+      isEdit: true,
+    });
+    const latencyMs = Math.round(performance.now() - startMs);
+    const imageId = `img_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+    saveUserBinaryFile(r.userId, imageId, output.buffer);
+
+    const item: GeneratedImageItem = {
+      id: imageId,
+      prompt: instruction,
+      negativePrompt: body.negativePrompt?.trim() || undefined,
+      compiledPrompt,
+      style: style || 'ultra-realistic',
+      aspectRatio,
+      resolution: model.supportedResolutions.includes(resolution)
+        ? resolution
+        : model.supportedResolutions[0],
+      modelId: model.id,
+      modelName: model.name,
+      provider: model.provider,
+      mimeType: output.mimeType,
+      isEdited: true,
+      editInstruction: instruction,
+      parentImageId: body.sourceImageId,
+      favorite: false,
+      createdAt: new Date().toISOString(),
+      latencyMs,
+      notesText: output.notesText,
+    };
+
+    const data = readUserData(r.userId);
+    data.generatedImages = [item, ...(data.generatedImages || [])].slice(0, 120);
+    writeUserData(r.userId, data);
+
+    res.json({
+      image: {
+        ...item,
+        previewDataUrl: `data:${output.mimeType};base64,${output.buffer.toString('base64')}`,
+      },
+      models: getImageModelRegistry(),
+    });
+  } catch (err) {
+    const friendly = formatFriendlyImageError(model.id, err);
+    res.status(friendly.status).json({
+      error: friendly.message,
+      requiresBillingUpgrade: friendly.requiresBillingUpgrade,
+      models: getImageModelRegistry(),
+    });
+  }
+});
+
+app.patch('/api/images/:id', requireSessionAuth, (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  try {
+    const cleanId = safeId(String(req.params.id));
+    const { favorite } = req.body as { favorite?: boolean };
+    const data = readUserData(r.userId);
+    const images = data.generatedImages || [];
+    const target = images.find((img) => img.id === cleanId);
+    if (!target) {
+      return res.status(404).json({ error: 'Image not found in gallery.' });
+    }
+    target.favorite = typeof favorite === 'boolean' ? favorite : !target.favorite;
+    writeUserData(r.userId, { ...data, generatedImages: images });
+    res.json({ image: target });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update image' });
+  }
+});
+
+app.delete('/api/images/:id', requireSessionAuth, (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  try {
+    const cleanId = safeId(String(req.params.id));
+    const data = readUserData(r.userId);
+    const nextImages = (data.generatedImages || []).filter((img) => img.id !== cleanId);
+    writeUserData(r.userId, { ...data, generatedImages: nextImages });
+    deleteUserBinaryFile(r.userId, cleanId);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete image' });
   }
 });
 

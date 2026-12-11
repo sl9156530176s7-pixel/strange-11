@@ -8,6 +8,16 @@ export function getAuthToken(): string | null {
   return inMemoryToken;
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+export function resolveApiUrl(input: string): string {
+  if (!API_BASE_URL || /^https?:\/\//i.test(input)) {
+    return input;
+  }
+  const normalizedPath = input.startsWith('/') ? input : `/${input}`;
+  return `${API_BASE_URL}${normalizedPath}`;
+}
+
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (inMemoryToken) {
@@ -16,20 +26,28 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   if (!headers.has('Content-Type') && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(input, { ...init, headers });
+  return fetch(resolveApiUrl(input), { ...init, headers });
 }
 
 export async function apiJson<T>(input: string, init: RequestInit = {}): Promise<T> {
   const res = await apiFetch(input, init);
+  const contentType = res.headers.get('content-type') || '';
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
-    try {
-      const errJson = (await res.json()) as { error?: string };
-      if (errJson.error) msg = errJson.error;
-    } catch {
-      // ignore json parse failure
+    if (contentType.includes('application/json')) {
+      try {
+        const errJson = (await res.json()) as { error?: string };
+        if (errJson.error) msg = errJson.error;
+      } catch {
+        // ignore json parse failure
+      }
+    } else if (res.status === 404) {
+      msg = 'Backend API service is unavailable in static preview mode.';
     }
     throw new Error(msg);
+  }
+  if (!contentType.includes('application/json')) {
+    throw new Error('Backend API service returned a non-JSON response.');
   }
   return (await res.json()) as T;
 }

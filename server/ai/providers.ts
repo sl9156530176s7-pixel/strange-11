@@ -16,7 +16,11 @@ export function getServiceCapabilities(): ServiceCapabilities {
   const openrouterReady = Boolean(process.env.OPENROUTER_API_KEY?.trim());
   const ytApiReady = Boolean(process.env.YOUTUBE_API_KEY?.trim());
   const rasterImageConfigured = Boolean(
-    process.env.OPENAI_API_KEY?.trim() || process.env.ENABLE_PAID_GEMINI_IMAGE === 'true'
+    process.env.OPENAI_API_KEY?.trim() ||
+      process.env.OPENROUTER_API_KEY?.trim() ||
+      process.env.STABILITY_API_KEY?.trim() ||
+      process.env.HUGGINGFACE_API_KEY?.trim() ||
+      geminiReady
   );
 
   return {

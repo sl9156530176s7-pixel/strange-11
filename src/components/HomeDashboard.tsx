@@ -15,6 +15,7 @@ import {
   Paperclip,
   Send,
   Sparkles,
+  Wand2,
   Youtube,
 } from 'lucide-react';
 import type {
@@ -130,6 +131,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       onNavigate('tasks');
       return;
     }
+    if (raw.startsWith('/image')) {
+      setCommandInput('');
+      onNavigate('image_studio');
+      return;
+    }
 
     setCommandInput('');
     onSendMessage(raw);
@@ -158,6 +164,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       title: 'Voice Assistant',
       detail: capabilities?.liveVoiceConfigured ? 'Live Voice Ready' : 'Voice Offline',
       icon: <Mic className="h-4 w-4 text-cyan-400" />,
+    },
+    {
+      tab: 'image_studio',
+      title: 'AI Image Studio',
+      detail: capabilities?.rasterImageConfigured ? 'Generate & Edit' : 'Needs Image Key',
+      icon: <Wand2 className="h-4 w-4 text-cyan-400" />,
     },
     {
       tab: 'research',
@@ -373,6 +385,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs">
             {[
               { label: 'Deep Explain', prompt: 'Explain step-by-step: ' },
+              { label: '/image', prompt: '/image' },
               { label: '/research', prompt: '/research ' },
               { label: '/youtube', prompt: '/youtube ' },
               { label: '/code', prompt: '/code' },
@@ -399,7 +412,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </h3>
             <span className="text-xs text-slate-500">Shortcut: Ctrl/Cmd + K for Home</span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {quickActions.map((card, idx) => (
               <motion.button
                 key={card.tab}

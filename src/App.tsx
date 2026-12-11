@@ -18,6 +18,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  Wand2,
   X,
   Youtube,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ import { DocumentIntelligenceView } from './components/DocumentIntelligenceView'
 import { FileWorkspaceView } from './components/FileWorkspaceView';
 import { HistoryView } from './components/HistoryView';
 import { HomeDashboard } from './components/HomeDashboard';
+import { ImageStudioView } from './components/ImageStudioView';
 import { MemoryView } from './components/MemoryView';
 import { ResearchView } from './components/ResearchView';
 import { SettingsView } from './components/SettingsView';
@@ -770,17 +772,18 @@ export default function App() {
     setDocIntelFileId(res.file.id);
   };
 
-  // All 15 Exact Sidebar Modules (Part 2)
+  // All Sidebar Modules
   const navItems: Array<{ id: WorkspaceTab; label: string; icon: React.ReactNode }> = [
     { id: 'home', label: 'Home', icon: <Home className="h-4 w-4 shrink-0" /> },
     { id: 'chat', label: 'AI Chat', icon: <MessageSquare className="h-4 w-4 shrink-0" /> },
     { id: 'voice', label: 'Voice Assistant', icon: <Mic className="h-4 w-4 shrink-0" /> },
+    { id: 'image_studio', label: 'AI Image Studio', icon: <Wand2 className="h-4 w-4 shrink-0" /> },
     { id: 'research', label: 'AI Research', icon: <Globe className="h-4 w-4 shrink-0" /> },
     { id: 'youtube', label: 'YouTube Intelligence', icon: <Youtube className="h-4 w-4 shrink-0" /> },
     { id: 'files', label: 'File Manager', icon: <FolderOpen className="h-4 w-4 shrink-0" /> },
     { id: 'documents', label: 'Document Intelligence', icon: <FileText className="h-4 w-4 shrink-0" /> },
     { id: 'coding', label: 'Coding Studio', icon: <Code2 className="h-4 w-4 shrink-0" /> },
-    { id: 'creative', label: 'Image Studio', icon: <Palette className="h-4 w-4 shrink-0" /> },
+    { id: 'creative', label: 'Creative Studio', icon: <Palette className="h-4 w-4 shrink-0" /> },
     { id: 'data', label: 'Data Analysis', icon: <BarChart3 className="h-4 w-4 shrink-0" /> },
     { id: 'memory', label: 'Memory Center', icon: <Brain className="h-4 w-4 shrink-0" /> },
     { id: 'tasks', label: 'Tasks and Automation', icon: <Bot className="h-4 w-4 shrink-0" /> },
@@ -1274,6 +1277,13 @@ export default function App() {
               <CodingStudioView
                 codeFiles={codeFiles}
                 onCodeFilesChange={setCodeFiles}
+              />
+            )}
+
+            {activeTab === 'image_studio' && (
+              <ImageStudioView
+                reducedMotion={settings.reducedMotion}
+                animationsEnabled={settings.animationsEnabled}
               />
             )}
 

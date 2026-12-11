@@ -376,3 +376,107 @@ test('Voice Studio API: enforces auth, guest session scoping, input validation &
   }
 });
 
+import {
+  compileImagePrompt,
+  formatFriendlyImageError,
+  getImageModelRegistry,
+  IMAGE_STYLE_DESCRIPTORS,
+} from '../server/ai/imageStudio.ts';
+
+test('Image Studio: 13 creative styles, prompt compilation & error formatting', () => {
+  assert.equal(IMAGE_STYLE_DESCRIPTORS.length, 13);
+
+  const models = getImageModelRegistry();
+  assert.ok(models.length >= 6);
+  assert.ok(models.some((m) => m.id === 'gemini-3.1-flash-lite-image'));
+  assert.ok(models.some((m) => m.id === 'gemini-nano-banana-3'));
+
+  const compiled = compileImagePrompt({
+    prompt: 'A minimalist obsidian spacecraft hangar',
+    negativePrompt: 'blurry, text, watermark',
+    style: 'cinematic',
+    lightingStyle: 'Dramatic Chiaroscuro',
+    cameraStyle: '35mm Anamorphic Cinema Lens',
+    colorPreference: 'Obsidian, Charcoal & Silver Monochrome Accent',
+    compositionPreference: 'Symmetrical Architectural Framing',
+  });
+  assert.ok(compiled.includes('A minimalist obsidian spacecraft hangar'));
+  assert.ok(compiled.toLowerCase().includes('cinematic'));
+  assert.ok(compiled.includes('Dramatic Chiaroscuro'));
+  assert.ok(compiled.includes('35mm Anamorphic Cinema Lens'));
+  assert.ok(compiled.includes('Strictly exclude / avoid: blurry, text, watermark'));
+
+  const quotaErr = formatFriendlyImageError(
+    'gemini-3.1-flash-lite-image',
+    new Error('429 RESOURCE_EXHAUSTED: generate_content_free_tier_requests, limit: 0')
+  );
+  assert.equal(quotaErr.requiresBillingUpgrade, true);
+  assert.ok(quotaErr.message.toLowerCase().includes('quota') || quotaErr.message.toLowerCase().includes('billing'));
+});
+
+test('Image Studio API: enforces auth, validation & clean responses without fake fallbacks', async () => {
+  // Unauthenticated access blocked with 401
+  const unauthGallery = await api('/api/images/gallery');
+  assert.equal(unauthGallery.status, 401);
+
+  const unauthGen = await api('/api/images/generate', {
+    method: 'POST',
+    body: JSON.stringify({ prompt: 'Obsidian monolith' }),
+  });
+  assert.equal(unauthGen.status, 401);
+
+  const unauthEdit = await api('/api/images/edit', {
+    method: 'POST',
+    body: JSON.stringify({ instruction: 'Make moody', imageBase64: 'AAAA' }),
+  });
+  assert.equal(unauthEdit.status, 401);
+
+  // Providers list is accessible cleanly
+  const prov = await api('/api/images/providers');
+  assert.equal(prov.status, 200);
+  assert.ok(Array.isArray(prov.json.models));
+  assert.ok(prov.json.models.length >= 6);
+
+  // Obtain signed guest operator session token
+  const guest = await api('/api/auth/guest-session', { method: 'POST' });
+  assert.equal(guest.status, 200);
+  const guestAuth = { Authorization: `Bearer ${guest.json.token as string}` };
+
+  const galleryResp = await api('/api/images/gallery', { headers: guestAuth });
+  assert.equal(galleryResp.status, 200);
+  assert.ok(Array.isArray(galleryResp.json.images));
+
+  // Empty prompt rejected cleanly with 400
+  const emptyPrompt = await api('/api/images/generate', {
+    method: 'POST',
+    headers: guestAuth,
+    body: JSON.stringify({ prompt: '   ', modelId: 'gemini-3.1-flash-lite-image' }),
+  });
+  assert.equal(emptyPrompt.status, 400);
+
+  // Unknown model ID rejected with 400
+  const badModel = await api('/api/images/generate', {
+    method: 'POST',
+    headers: guestAuth,
+    body: JSON.stringify({ prompt: 'Silver sphere', modelId: 'non-existent-model-xyz' }),
+  });
+  assert.equal(badModel.status, 400);
+
+  // Missing image source in edit rejected cleanly with 400
+  const missingSourceEdit = await api('/api/images/edit', {
+    method: 'POST',
+    headers: guestAuth,
+    body: JSON.stringify({ instruction: 'Change background to dusk' }),
+  });
+  assert.equal(missingSourceEdit.status, 400);
+
+  // Non-existent image favorite toggle returns 404
+  const missingFav = await api('/api/images/nonexistent_img_id', {
+    method: 'PATCH',
+    headers: guestAuth,
+    body: JSON.stringify({ favorite: true }),
+  });
+  assert.equal(missingFav.status, 404);
+});
+
+

@@ -28,3 +28,16 @@ export const liveAi = new GoogleGenAI({
   apiVersion: 'v1beta',
   httpOptions: USER_AGENT_HEADER,
 });
+
+// v1beta client for Gemini Nano Banana 3 advanced image tasks (1K/2K/4K, transparency, masking)
+export const imageBetaAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  httpOptions: {
+    apiVersion: 'v1beta',
+    timeout: 300_000,
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+

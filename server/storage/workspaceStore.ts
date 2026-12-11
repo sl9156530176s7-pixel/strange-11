@@ -461,6 +461,7 @@ export function defaultUserData(): PersistedUserData {
       },
     ],
     creativeProjects: [],
+    generatedImages: [],
     agentTasks: [],
     settings: { ...DEFAULT_SETTINGS },
   };
@@ -481,6 +482,7 @@ function migrateUserData(raw: Partial<PersistedUserData>): PersistedUserData {
     savedSources: Array.isArray(raw.savedSources) ? raw.savedSources : [],
     codeFiles: Array.isArray(raw.codeFiles) && raw.codeFiles.length > 0 ? raw.codeFiles : base.codeFiles,
     creativeProjects: Array.isArray(raw.creativeProjects) ? raw.creativeProjects : [],
+    generatedImages: Array.isArray(raw.generatedImages) ? raw.generatedImages : [],
     agentTasks: Array.isArray(raw.agentTasks) ? raw.agentTasks : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
   };
