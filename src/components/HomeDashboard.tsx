@@ -90,7 +90,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const hour = now.getHours();
   const timeGreeting =
     hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const operatorName = account ? account.name : 'Operator';
+  const operatorName = account?.name || settings.operatorName?.trim() || 'Operator';
 
   const connectedModels = models.filter((m) => m.connected);
   const activeModel = models.find((m) => m.id === settings.selectedModelId) || connectedModels[0];

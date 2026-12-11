@@ -33,6 +33,7 @@ import { HistoryView } from './components/HistoryView';
 import { HomeDashboard } from './components/HomeDashboard';
 import { ImageStudioView } from './components/ImageStudioView';
 import { MemoryView } from './components/MemoryView';
+import { NameOnboardingModal } from './components/NameOnboardingModal';
 import { ResearchView } from './components/ResearchView';
 import { SettingsView } from './components/SettingsView';
 import { StartupIntro } from './components/StartupIntro';
@@ -97,10 +98,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   showStartupIntro: true,
   reducedMotion: false,
   animationsEnabled: true,
+  operatorName: '',
 };
 
 const LOCAL_PREF_KEY = 'strange11_ui_prefs_v2';
 const VOICE_DEFAULT_PRESET_KEY = 'strange11_voice_defaults_v1';
+const OPERATOR_NAME_KEY = 'strange11_operator_name_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
@@ -124,7 +127,18 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
       const saved = localStorage.getItem(LOCAL_PREF_KEY);
-      if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+      const savedName = localStorage.getItem(OPERATOR_NAME_KEY) || '';
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<AppSettings>;
+        return {
+          ...DEFAULT_SETTINGS,
+          ...parsed,
+          operatorName: (parsed.operatorName || savedName || '').trim(),
+        };
+      }
+      if (savedName) {
+        return { ...DEFAULT_SETTINGS, operatorName: savedName.trim() };
+      }
     } catch {
       // ignore storage failure
     }
@@ -255,7 +269,12 @@ export default function App() {
         setDocIntelFileId((prev) => prev || state.files[0].id);
       }
       if (state.settings) {
-        setSettings((prev) => ({ ...prev, ...state.settings }));
+        setSettings((prev) => ({
+          ...prev,
+          ...state.settings,
+          operatorName:
+            state.settings.operatorName?.trim() || prev.operatorName?.trim() || '',
+        }));
       }
       setLoadedFromServer(true);
     } catch (err) {
@@ -843,6 +862,21 @@ export default function App() {
         />
       )}
 
+      {introDone && !(account?.name || settings.operatorName?.trim()) && (
+        <NameOnboardingModal
+          reducedMotion={settings.reducedMotion}
+          animationsEnabled={settings.animationsEnabled}
+          onSubmitName={(name) => {
+            try {
+              localStorage.setItem(OPERATOR_NAME_KEY, name);
+            } catch {
+              // ignore storage error
+            }
+            setSettings((prev) => ({ ...prev, operatorName: name }));
+          }}
+        />
+      )}
+
       <div className="flex h-screen w-screen overflow-hidden bg-[#F8FAFC] dark:bg-[#05070C] text-slate-900 dark:text-slate-100">
         {/* Desktop Collapsible 15-Item Sidebar */}
         <aside
@@ -900,7 +934,7 @@ export default function App() {
           {!sidebarCollapsed && (
             <div className="border-t border-slate-200 dark:border-slate-800/80 p-3.5 space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
               <p className="truncate font-medium text-slate-800 dark:text-slate-200">
-                {account ? account.name : 'Local Operator'}
+                {account?.name || settings.operatorName?.trim() || 'Local Operator'}
               </p>
               <p className="truncate">
                 {activeModelObj?.name || 'AI Offline'} · {settings.language.toUpperCase()}

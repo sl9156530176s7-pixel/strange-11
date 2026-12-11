@@ -61,6 +61,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // Profile & Security State
   const [profileName, setProfileName] = useState(account?.name || '');
+  const [localOperatorName, setLocalOperatorName] = useState(settings.operatorName || '');
   const [curPwd, setCurPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
   const [loginHistory, setLoginHistory] = useState<LoginHistoryEntry[]>([]);
@@ -69,6 +70,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [backupNotice, setBackupNotice] = useState('');
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setLocalOperatorName(settings.operatorName || '');
+  }, [settings.operatorName]);
 
   useEffect(() => {
     setProfileName(account?.name || '');
@@ -775,7 +780,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleAuthSubmit} className="space-y-3">
+            <div className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const cleaned = localOperatorName.trim().slice(0, 60);
+                  if (!cleaned) return;
+                  try {
+                    localStorage.setItem('strange11_operator_name_v1', cleaned);
+                  } catch {
+                    // ignore
+                  }
+                  onSettingsChange({ operatorName: cleaned });
+                  setAuthMessage('Your display name has been updated.');
+                }}
+                className="flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-4"
+              >
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={localOperatorName}
+                  onChange={(e) => setLocalOperatorName(e.target.value)}
+                  placeholder="Your name"
+                  className="flex-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 transition-colors"
+                >
+                  Save Name
+                </button>
+              </form>
+
+              <form onSubmit={handleAuthSubmit} className="space-y-3">
               <div className="flex items-center gap-2 text-xs">
                 <button
                   type="button"
@@ -838,6 +875,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : 'Sign In'}
               </button>
             </form>
+            </div>
           )}
           {authMessage && <p className="text-xs text-cyan-600 dark:text-cyan-400">{authMessage}</p>}
         </div>

@@ -336,6 +336,7 @@ export interface AppSettings {
   showStartupIntro: boolean;
   reducedMotion: boolean;
   animationsEnabled: boolean;
+  operatorName?: string;
 }
 
 export interface LoginHistoryEntry {
