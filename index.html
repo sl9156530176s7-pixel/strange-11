@@ -8,6 +8,7 @@
     <meta property="og:title" content="STRANGE 11 — Personal AI Assistant" />
     <meta property="og:description" content="STRANGE 11 – Next Generation Personal AI Assistant by STRANGE CREATION. Beyond Commands. Beyond Intelligence." />
     <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#05070C" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,6 +17,24 @@
   <body class="bg-[#05070C] text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var entry = document.querySelector('script[src="/src/main.tsx"]');
+        if (!entry) return;
+        function tryDocsFallback() {
+          fetch('./docs/index.html', { method: 'HEAD' })
+            .then(function (r) {
+              if (r.ok) location.replace('./docs/' + location.search + location.hash);
+            })
+            .catch(function () {});
+        }
+        if (/\.github\.io$/i.test(location.hostname)) {
+          tryDocsFallback();
+          return;
+        }
+        entry.addEventListener('error', tryDocsFallback);
+      })();
+    </script>
   </body>
 </html>
 
