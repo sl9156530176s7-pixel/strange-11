@@ -115,7 +115,7 @@ export const DocumentIntelligenceView: React.FC<DocumentIntelligenceViewProps> =
     }
   };
 
-  const handleExportReport = async (format: 'md' | 'html' | 'xlsx') => {
+  const handleExportReport = async (format: 'md' | 'pdf' | 'docx' | 'html' | 'xlsx') => {
     if (!activeFile || qaHistory.length === 0) return;
     const combined = qaHistory.map((q) => `## ${q.question}\n\n${q.answer}`).join('\n\n---\n\n');
     try {
@@ -212,7 +212,7 @@ export const DocumentIntelligenceView: React.FC<DocumentIntelligenceViewProps> =
             No documents uploaded yet
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Upload PDF, DOCX, TXT, CSV, or XLSX files in File Manager to inspect and chat with them here.
+            Upload PDF, DOCX, PPTX, TXT, CSV, or XLSX files in File Manager to inspect and chat with them here.
           </p>
         </div>
       ) : (
@@ -336,7 +336,7 @@ export const DocumentIntelligenceView: React.FC<DocumentIntelligenceViewProps> =
                       });
                       setSavedToast('Saved to Notes');
                     }}
-                    className="inline-flex items-center gap-1 text-xs text-cyan-500 hover:underline"
+                    className="inline-flex items-center gap-1 text-xs text-cyan-500 hover:underline whitespace-nowrap"
                   >
                     <BookmarkPlus className="h-3.5 w-3.5" />
                     <span>{savedToast || 'Save Note'}</span>
@@ -344,10 +344,26 @@ export const DocumentIntelligenceView: React.FC<DocumentIntelligenceViewProps> =
                   <button
                     type="button"
                     onClick={() => handleExportReport('md')}
-                    className="inline-flex items-center gap-1 text-xs text-blue-500 hover:underline"
+                    className="inline-flex items-center gap-1 text-xs text-blue-500 hover:underline whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>.MD</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportReport('pdf')}
+                    className="inline-flex items-center gap-1 text-xs text-cyan-500 hover:underline whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>.PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportReport('docx')}
+                    className="inline-flex items-center gap-1 text-xs text-cyan-500 hover:underline whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>.DOCX</span>
                   </button>
                 </div>
               )}

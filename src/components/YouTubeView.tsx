@@ -2,15 +2,18 @@ import React, { useMemo, useState } from 'react';
 import {
   BookmarkPlus,
   ExternalLink,
+  FolderHeart,
   GitCompare,
   GraduationCap,
   Play,
   Search,
   Sparkles,
+  Trash2,
   Youtube,
 } from 'lucide-react';
 import type {
   NoteItem,
+  SavedVideoCollection,
   YouTubeAnalysisResult,
   YouTubeVideoResult,
 } from '../types/strange';
@@ -19,9 +22,16 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface YouTubeViewProps {
   onSaveNote: (note: NoteItem) => void;
+  videoCollections?: SavedVideoCollection[];
+  onVideoCollectionsChange?: (next: SavedVideoCollection[]) => void;
 }
 
-export const YouTubeView: React.FC<YouTubeViewProps> = ({ onSaveNote }) => {
+export const YouTubeView: React.FC<YouTubeViewProps> = ({
+  onSaveNote,
+  videoCollections = [],
+  onVideoCollectionsChange,
+}) => {
+  const [collectionName, setCollectionName] = useState('');
   const [query, setQuery] = useState('');
   const [filterText, setFilterText] = useState('');
   const [searching, setSearching] = useState(false);
@@ -44,6 +54,38 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({ onSaveNote }) => {
         v.title.toLowerCase().includes(f) || v.channel.toLowerCase().includes(f)
     );
   }, [videos, filterText]);
+
+  const topicChips = useMemo(() => {
+    const stop = new Set(['the', 'and', 'for', 'with', 'how', 'from', 'that', 'this', 'your', 'into', 'guide', 'tutorial']);
+    const counts = new Map<string, number>();
+    videos.forEach((v) => {
+      v.title
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !stop.has(w))
+        .forEach((w) => counts.set(w, (counts.get(w) || 0) + 1));
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([word]) => word);
+  }, [videos]);
+
+  const handleSaveCollection = () => {
+    if (!onVideoCollectionsChange || videos.length === 0) return;
+    const selected =
+      compareIds.length > 0 ? videos.filter((v) => compareIds.includes(v.id)) : videos.slice(0, 6);
+    const title = collectionName.trim() || query.trim() || 'Saved Video Study Set';
+    const next: SavedVideoCollection = {
+      id: `vcol_${Date.now()}`,
+      name: title,
+      videos: selected,
+      createdAt: new Date().toISOString(),
+    };
+    onVideoCollectionsChange([next, ...videoCollections]);
+    setCollectionName('');
+  };
 
   const handleSearch = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -193,39 +235,124 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({ onSaveNote }) => {
       )}
 
       {videos.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              {providerNote} · {filteredVideos.length} shown
-            </span>
-            <input
-              type="text"
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder="Filter title or channel..."
-              className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] px-3 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
-            />
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {providerNote} · {filteredVideos.length} shown
+              </span>
+              <input
+                type="text"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="Filter title or channel..."
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] px-3 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleLearningPlaylist}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <GraduationCap className="h-3.5 w-3.5 text-cyan-500" />
+                <span>Save Topic Learning List</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={analyzing || compareIds.length < 2}
+                onClick={handleCompareSelected}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
+              >
+                <GitCompare className="h-3.5 w-3.5" />
+                <span>Compare Selected ({compareIds.length})</span>
+              </button>
+
+              {onVideoCollectionsChange && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={collectionName}
+                    onChange={(e) => setCollectionName(e.target.value)}
+                    placeholder="Collection name..."
+                    className="w-36 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] px-2.5 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCollection}
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-400 hover:bg-cyan-500/20 whitespace-nowrap"
+                  >
+                    <FolderHeart className="h-3.5 w-3.5" />
+                    <span>Save Set</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleLearningPlaylist}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <GraduationCap className="h-3.5 w-3.5 text-cyan-500" />
-              <span>Save Topic Learning List</span>
-            </button>
+          {topicChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-slate-500">Topics:</span>
+              {topicChips.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setFilterText(filterText === chip ? '' : chip)}
+                  className={`rounded-md border px-2 py-0.5 transition-colors ${
+                    filterText === chip
+                      ? 'border-cyan-500 bg-cyan-500/15 text-cyan-400'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-cyan-500/50'
+                  }`}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
-            <button
-              type="button"
-              disabled={analyzing || compareIds.length < 2}
-              onClick={handleCompareSelected}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
-            >
-              <GitCompare className="h-3.5 w-3.5" />
-              <span>Compare Selected ({compareIds.length})</span>
-            </button>
+      {videoCollections.length > 0 && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] p-3.5">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <FolderHeart className="h-3.5 w-3.5 text-cyan-500" />
+              <span>Saved Video Collections ({videoCollections.length})</span>
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {videoCollections.map((col) => (
+              <div
+                key={col.id}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-1.5 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVideos(col.videos);
+                    setProviderNote(`Saved Collection: ${col.name}`);
+                    if (col.videos[0]) setSelectedVideo(col.videos[0]);
+                  }}
+                  className="font-medium text-cyan-600 dark:text-cyan-400 hover:underline"
+                >
+                  {col.name} ({col.videos.length})
+                </button>
+                {onVideoCollectionsChange && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${col.name}`}
+                    onClick={() =>
+                      onVideoCollectionsChange(videoCollections.filter((c) => c.id !== col.id))
+                    }
+                    className="text-slate-400 hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}

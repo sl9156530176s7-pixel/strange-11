@@ -5,12 +5,15 @@ import {
   Download,
   Keyboard,
   KeyRound,
+  Lock,
   LogOut,
   Moon,
   RotateCcw,
   Shield,
+  SlidersHorizontal,
   Sun,
   Trash2,
+  Unlock,
   Upload,
   UserCheck,
 } from 'lucide-react';
@@ -24,6 +27,7 @@ import type {
   LoginHistoryEntry,
   ModelDescriptor,
   ModelPerformanceStat,
+  OwnerStatus,
   PersonalityId,
   UserAccount,
 } from '../types/strange';
@@ -35,10 +39,15 @@ interface SettingsViewProps {
   models: ModelDescriptor[];
   modelStats: ModelPerformanceStat[];
   account: UserAccount | null;
+  ownerStatus: OwnerStatus;
   onSettingsChange: (patch: Partial<AppSettings>) => void;
   onAccountChange: (acc: UserAccount | null) => void;
   onRefreshWorkspace: () => Promise<void>;
   onRefreshModels: () => Promise<void>;
+  onOpenCustomize: () => void;
+  onClaimOwnerPasscode: (passcode: string) => Promise<{ ok: boolean; error?: string }>;
+  onUnlockOwner: (passcode: string) => Promise<{ ok: boolean; error?: string }>;
+  onLockOwner: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -46,16 +55,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   models,
   modelStats,
   account,
+  ownerStatus,
   onSettingsChange,
   onAccountChange,
   onRefreshWorkspace,
   onRefreshModels,
+  onOpenCustomize,
+  onClaimOwnerPasscode,
+  onUnlockOwner,
+  onLockOwner,
 }) => {
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [authName, setAuthName] = useState('');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authBusy, setAuthBusy] = useState(false);
+  const [ownerPasscodeInput, setOwnerPasscodeInput] = useState('');
+  const [ownerBusy, setOwnerBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [confirmDeleteAcc, setConfirmDeleteAcc] = useState(false);
 
@@ -107,29 +118,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     void loadBackups();
   }, [account]);
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
+  const handleOwnerPasscodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthBusy(true);
+    const clean = ownerPasscodeInput.trim();
+    if (!clean) return;
+    setOwnerBusy(true);
     setAuthMessage(null);
-    try {
-      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-      const res = await apiJson<{ user: UserAccount; token: string }>(endpoint, {
-        method: 'POST',
-        body: JSON.stringify({
-          name: authName,
-          email: authEmail,
-          password: authPassword,
-        }),
-      });
-      setAuthToken(res.token);
-      onAccountChange(res.user);
-      setAuthPassword('');
-      setAuthMessage(`Signed in as ${res.user.email}`);
-      await onRefreshWorkspace();
-    } catch (err) {
-      setAuthMessage(err instanceof Error ? err.message : 'Authentication failed');
-    } finally {
-      setAuthBusy(false);
+    const res = ownerStatus.setupRequired
+      ? await onClaimOwnerPasscode(clean)
+      : await onUnlockOwner(clean);
+    setOwnerBusy(false);
+    if (res.ok) {
+      setOwnerPasscodeInput('');
+      setAuthMessage(
+        ownerStatus.setupRequired
+          ? 'Owner secret passcode saved and Owner Mode unlocked.'
+          : 'Owner Mode unlocked.'
+      );
+      await onRefreshModels();
+    } else {
+      setAuthMessage(res.error || 'Invalid passcode.');
     }
   };
 
@@ -256,13 +264,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="flex h-full flex-col gap-6 p-6 overflow-y-auto max-w-5xl">
-      <div className="border-b border-slate-200 dark:border-slate-800/80 pb-4">
-        <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">
-          Settings, Account &amp; System Diagnostics
-        </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Customize theme, accents, typography, accessibility, AI routing, backups, and security sessions.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800/80 pb-4">
+        <div>
+          <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">
+            Settings &amp; Privacy Controls
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Customize interface appearance, AI behavior, name-only privacy, and Owner access.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenCustomize}
+          className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span>Customize STRANGE 11</span>
+        </button>
       </div>
 
       {/* Appearance, Startup, Accessibility & Language */}
@@ -581,52 +599,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-500">
-                <th className="px-3.5 py-2.5 font-medium">Model</th>
-                <th className="px-3.5 py-2.5 font-medium">Server Status</th>
-                <th className="px-3.5 py-2.5 font-medium text-right">Calls</th>
-                <th className="px-3.5 py-2.5 font-medium text-right">Avg Latency</th>
-                <th className="px-3.5 py-2.5 font-medium text-right">Fallbacks</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-              {models.map((m) => {
-                const st = modelStats.find((s) => s.modelId === m.id);
-                return (
-                  <tr key={m.id}>
-                    <td className="px-3.5 py-2.5">
-                      <p className="font-medium text-slate-900 dark:text-slate-100">{m.name}</p>
-                      <p className="text-[11px] text-slate-500">{m.providerLabel}</p>
-                    </td>
-                    <td className="px-3.5 py-2.5">
-                      <span
-                        className={`text-xs font-medium ${
-                          m.connected
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-amber-600 dark:text-amber-400'
-                        }`}
-                      >
-                        {m.connected ? 'Connected' : `Requires ${m.requiresEnvKey} in server secrets`}
-                      </span>
-                    </td>
-                    <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
-                      {st?.totalCalls ?? 0}
-                    </td>
-                    <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
-                      {st && st.avgLatencyMs > 0 ? `${st.avgLatencyMs} ms` : '—'}
-                    </td>
-                    <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
-                      {st?.fallbackCount ?? 0}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        {ownerStatus.ownerUnlocked ? (
+          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-500">
+                  <th className="px-3.5 py-2.5 font-medium">Model</th>
+                  <th className="px-3.5 py-2.5 font-medium">Server Status</th>
+                  <th className="px-3.5 py-2.5 font-medium text-right">Calls</th>
+                  <th className="px-3.5 py-2.5 font-medium text-right">Avg Latency</th>
+                  <th className="px-3.5 py-2.5 font-medium text-right">Fallbacks</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                {models.map((m) => {
+                  const st = modelStats.find((s) => s.modelId === m.id);
+                  return (
+                    <tr key={m.id}>
+                      <td className="px-3.5 py-2.5">
+                        <p className="font-medium text-slate-900 dark:text-slate-100">{m.name}</p>
+                        <p className="text-[11px] text-slate-500">{m.providerLabel}</p>
+                      </td>
+                      <td className="px-3.5 py-2.5">
+                        <span
+                          className={`text-xs font-medium ${
+                            m.connected
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {m.connected ? 'Connected' : `Requires ${m.requiresEnvKey} in server secrets`}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {st?.totalCalls ?? 0}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {st && st.avgLatencyMs > 0 ? `${st.avgLatencyMs} ms` : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {st?.fallbackCount ?? 0}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] p-3.5 text-xs text-slate-500 flex items-center justify-between gap-3">
+            <span>Detailed engine telemetry and provider diagnostics are protected for Owner access only.</span>
+            <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+          </div>
+        )}
       </section>
 
       {/* Account Profile, Password, Login History & Active Sessions */}
@@ -780,101 +805,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
           ) : (
-            <div className="space-y-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const cleaned = localOperatorName.trim().slice(0, 60);
-                  if (!cleaned) return;
-                  try {
-                    localStorage.setItem('strange11_operator_name_v1', cleaned);
-                  } catch {
-                    // ignore
-                  }
-                  onSettingsChange({ operatorName: cleaned });
-                  setAuthMessage('Your display name has been updated.');
-                }}
-                className="flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-4"
-              >
-                <input
-                  type="text"
-                  maxLength={60}
-                  value={localOperatorName}
-                  onChange={(e) => setLocalOperatorName(e.target.value)}
-                  placeholder="Your name"
-                  className="flex-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-1.5 text-xs"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 transition-colors"
+            <div className="space-y-5">
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Your Name (Name-Only Privacy Active)
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  STRANGE 11 never asks for email, phone number, or personal account details.
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const cleaned = localOperatorName.trim().slice(0, 60);
+                    if (!cleaned) return;
+                    try {
+                      localStorage.setItem('strange11_operator_name_v1', cleaned);
+                    } catch {
+                      // ignore
+                    }
+                    onSettingsChange({ operatorName: cleaned });
+                    setAuthMessage('Your name has been updated.');
+                  }}
+                  className="flex gap-2 pt-1"
                 >
-                  Save Name
-                </button>
-              </form>
-
-              <form onSubmit={handleAuthSubmit} className="space-y-3">
-              <div className="flex items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setAuthMode('login')}
-                  className={`rounded-md px-3 py-1 font-medium ${
-                    authMode === 'login'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAuthMode('register')}
-                  className={`rounded-md px-3 py-1 font-medium ${
-                    authMode === 'register'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  Create Account
-                </button>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={localOperatorName}
+                    onChange={(e) => setLocalOperatorName(e.target.value)}
+                    placeholder="Enter your name"
+                    className="flex-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 transition-colors"
+                  >
+                    Save Name
+                  </button>
+                </form>
               </div>
-              {authMode === 'register' && (
-                <input
-                  type="text"
-                  value={authName}
-                  onChange={(e) => setAuthName(e.target.value)}
-                  placeholder="Your display name"
-                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-sm"
-                />
-              )}
-              <input
-                type="email"
-                required
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="Email address"
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-sm"
-              />
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                placeholder="Password (min 6 chars)"
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="w-full rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
-              >
-                {authBusy
-                  ? 'Verifying...'
-                  : authMode === 'register'
-                    ? 'Register & Isolate Workspace'
-                    : 'Sign In'}
-              </button>
-            </form>
+
+              <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-4">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-medium flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                    {ownerStatus.ownerUnlocked ? (
+                      <Unlock className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5 text-amber-400" />
+                    )}
+                    <span>Owner Access (Source &amp; Core Controls)</span>
+                  </p>
+                  {ownerStatus.ownerUnlocked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onLockOwner();
+                        setAuthMessage('Owner Mode locked.');
+                      }}
+                      className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px]"
+                    >
+                      Lock
+                    </button>
+                  )}
+                </div>
+
+                {!ownerStatus.ownerUnlocked ? (
+                  <form onSubmit={handleOwnerPasscodeSubmit} className="flex gap-2">
+                    <input
+                      type="password"
+                      value={ownerPasscodeInput}
+                      onChange={(e) => setOwnerPasscodeInput(e.target.value)}
+                      placeholder={
+                        ownerStatus.setupRequired
+                          ? 'Claim secret Owner passcode'
+                          : 'Enter secret Owner passcode'
+                      }
+                      className="flex-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={ownerBusy || !ownerPasscodeInput.trim()}
+                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                    >
+                      {ownerBusy ? '...' : ownerStatus.setupRequired ? 'Claim' : 'Unlock'}
+                    </button>
+                  </form>
+                ) : (
+                  <p className="text-[11px] text-emerald-400">
+                    Owner session active. Coding Studio, Customize Core Controls, and Exports are unlocked.
+                  </p>
+                )}
+              </div>
             </div>
           )}
           {authMessage && <p className="text-xs text-cyan-600 dark:text-cyan-400">{authMessage}</p>}
@@ -920,14 +941,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={handleExportAllData}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Download className="h-4 w-4" />
-              <span>Export Full Workspace (.JSON)</span>
-            </button>
+            {ownerStatus.ownerUnlocked && (
+              <button
+                type="button"
+                onClick={handleExportAllData}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Download className="h-4 w-4" />
+                <span>Export Full Workspace (.JSON)</span>
+              </button>
+            )}
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] p-5 space-y-2.5">

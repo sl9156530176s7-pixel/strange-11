@@ -5,12 +5,18 @@ import {
   Download,
   Edit3,
   EyeOff,
+  FolderOpen,
   Plus,
+  Search,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { MemoryEntry } from '../types/strange';
-import { downloadBlob } from '../utils/api';
+import type {
+  KnowledgeCollection,
+  MemoryEntry,
+  WorkspaceFile,
+} from '../types/strange';
+import { apiJson, downloadBlob } from '../utils/api';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface MemoryViewProps {
@@ -19,6 +25,18 @@ interface MemoryViewProps {
   onMemoriesChange: (next: MemoryEntry[]) => void;
   onToggleMemoryEnabled: (enabled: boolean) => void;
   onStartTemporaryChat: () => void;
+  files?: WorkspaceFile[];
+  knowledgeCollections?: KnowledgeCollection[];
+  onKnowledgeCollectionsChange?: (next: KnowledgeCollection[]) => void;
+}
+
+interface RetrievalSearchHit {
+  sourceType: 'file' | 'memory' | 'project';
+  sourceId: string;
+  title: string;
+  sectionHint: string;
+  excerpt: string;
+  score: number;
 }
 
 type MemoryTabFilter = 'all' | 'preference' | 'project' | 'instruction' | 'context';
@@ -29,6 +47,9 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
   onMemoriesChange,
   onToggleMemoryEnabled,
   onStartTemporaryChat,
+  files = [],
+  knowledgeCollections = [],
+  onKnowledgeCollectionsChange,
 }) => {
   const [activeTab, setActiveTab] = useState<MemoryTabFilter>('all');
   const [category, setCategory] = useState<MemoryEntry['category']>('preference');
@@ -37,6 +58,18 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
   const [editValue, setEditValue] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<MemoryEntry | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  // Knowledge Retrieval Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchingKnowledge, setSearchingKnowledge] = useState(false);
+  const [retrievalHits, setRetrievalHits] = useState<RetrievalSearchHit[]>([]);
+  const [searchNotice, setSearchNotice] = useState('');
+
+  // Knowledge Collections state
+  const [colName, setColName] = useState('');
+  const [colDesc, setColDesc] = useState('');
+  const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
+  const [selectedMemIds, setSelectedMemIds] = useState<string[]>([]);
 
   const visibleMemories = useMemo(() => {
     if (activeTab === 'all') return memories;
@@ -77,6 +110,45 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
       )
     );
     setEditingId(null);
+  };
+
+  const handleKnowledgeSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    setSearchingKnowledge(true);
+    setSearchNotice('');
+    try {
+      const res = await apiJson<{ chunks: RetrievalSearchHit[] }>('/api/knowledge/search', {
+        method: 'POST',
+        body: JSON.stringify({ query: searchQuery.trim(), limit: 8 }),
+      });
+      setRetrievalHits(res.chunks || []);
+      if ((res.chunks || []).length === 0) {
+        setSearchNotice('No matching files, memories, or workspace projects found.');
+      }
+    } catch (err) {
+      setSearchNotice(err instanceof Error ? err.message : 'Knowledge search failed');
+    } finally {
+      setSearchingKnowledge(false);
+    }
+  };
+
+  const handleCreateCollection = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onKnowledgeCollectionsChange || !colName.trim()) return;
+    const item: KnowledgeCollection = {
+      id: `kcol_${Date.now()}`,
+      name: colName.trim(),
+      description: colDesc.trim(),
+      fileIds: selectedFileIds,
+      memoryIds: selectedMemIds,
+      createdAt: new Date().toISOString(),
+    };
+    onKnowledgeCollectionsChange([item, ...knowledgeCollections]);
+    setColName('');
+    setColDesc('');
+    setSelectedFileIds([]);
+    setSelectedMemIds([]);
   };
 
   return (
@@ -302,6 +374,162 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             </div>
           ))
         )}
+      </div>
+
+      {/* Knowledge Retrieval Search & Collections */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] p-5 space-y-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Knowledge Retrieval Search
+            </h3>
+            <p className="text-xs text-slate-500">
+              Search indexed excerpts across uploaded documents, approved memories, and workspace projects.
+            </p>
+          </div>
+
+          <form onSubmit={handleKnowledgeSearch} className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Query across files, memories & projects..."
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={searchingKnowledge || !searchQuery.trim()}
+              className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+            >
+              {searchingKnowledge ? 'Searching...' : 'Retrieve'}
+            </button>
+          </form>
+
+          {searchNotice && <p className="text-xs text-slate-500">{searchNotice}</p>}
+
+          {retrievalHits.length > 0 && (
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {retrievalHits.map((hit, idx) => (
+                <div
+                  key={`${hit.sourceId}_${idx}`}
+                  className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] p-3 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      [{hit.sourceType.toUpperCase()}] {hit.title} · {hit.sectionHint}
+                    </span>
+                    <span className="font-mono text-[11px] text-cyan-500 tabular-nums shrink-0">
+                      score {hit.score.toFixed(2)}
+                    </span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{hit.excerpt}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] p-5 space-y-3">
+          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+            <FolderOpen className="h-4 w-4 text-cyan-500" />
+            <span>Knowledge Collections ({knowledgeCollections.length})</span>
+          </h3>
+
+          {onKnowledgeCollectionsChange && (
+            <form onSubmit={handleCreateCollection} className="space-y-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <input
+                type="text"
+                value={colName}
+                onChange={(e) => setColName(e.target.value)}
+                placeholder="Collection title (e.g. Q4 Engineering Specs)..."
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={colDesc}
+                onChange={(e) => setColDesc(e.target.value)}
+                placeholder="Short description..."
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
+              />
+              {files.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                  {files.slice(0, 10).map((f) => {
+                    const active = selectedFileIds.includes(f.id);
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedFileIds((prev) =>
+                            active ? prev.filter((id) => id !== f.id) : [...prev, f.id]
+                          )
+                        }
+                        className={`rounded border px-2 py-0.5 text-[11px] truncate max-w-[150px] ${
+                          active
+                            ? 'border-cyan-500 bg-cyan-500/15 text-cyan-400'
+                            : 'border-slate-200 dark:border-slate-800 text-slate-500'
+                        }`}
+                      >
+                        {f.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={!colName.trim()}
+                className="w-full rounded-lg bg-slate-900 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
+              >
+                Create Knowledge Collection
+              </button>
+            </form>
+          )}
+
+          <div className="space-y-2 max-h-56 overflow-y-auto">
+            {knowledgeCollections.length === 0 ? (
+              <p className="text-xs text-slate-500 py-3">
+                Group related files and memories into named collections above.
+              </p>
+            ) : (
+              knowledgeCollections.map((col) => (
+                <div
+                  key={col.id}
+                  className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] p-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {col.name}
+                    </p>
+                    {col.description && (
+                      <p className="text-[11px] text-slate-500 truncate">{col.description}</p>
+                    )}
+                    <p className="text-[11px] text-cyan-500 tabular-nums mt-0.5">
+                      {col.fileIds.length} files · {col.memoryIds.length} memories
+                    </p>
+                  </div>
+                  {onKnowledgeCollectionsChange && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onKnowledgeCollectionsChange(
+                          knowledgeCollections.filter((c) => c.id !== col.id)
+                        )
+                      }
+                      aria-label={`Delete ${col.name}`}
+                      className="text-slate-400 hover:text-rose-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </div>
 
       <ConfirmDialog

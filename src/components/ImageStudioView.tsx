@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Crop,
   Download,
   Eye,
   Heart,
@@ -15,6 +16,7 @@ import {
   Layers,
   Maximize2,
   RefreshCw,
+  ScanEye,
   Sliders,
   Sparkles,
   Trash2,
@@ -30,6 +32,7 @@ import type {
   ImageStyleId,
 } from '../types/strange';
 import { apiFetch, apiJson } from '../utils/api';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface StyleDescriptor {
   id: ImageStyleId;
@@ -168,7 +171,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   reducedMotion = false,
   animationsEnabled = true,
 }) => {
-  const [studioMode, setStudioMode] = useState<'generate' | 'edit'>('generate');
+  const [studioMode, setStudioMode] = useState<'generate' | 'edit' | 'analyze'>('generate');
   const [models, setModels] = useState<ImageModelDescriptor[]>([]);
   const [gallery, setGallery] = useState<GeneratedImageItem[]>([]);
   const [previewMap, setPreviewMap] = useState<Record<string, string>>({});
@@ -197,6 +200,19 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   const [editInstruction, setEditInstruction] = useState('');
   const [editStyle, setEditStyle] = useState<ImageStyleId>('cinematic');
 
+  // Image Understanding (Vision & Compare) State
+  const [visionImageA, setVisionImageA] = useState('');
+  const [visionImageB, setVisionImageB] = useState('');
+  const [visionPrompt, setVisionPrompt] = useState(
+    'Analyze this image in detail: subjects, composition, readable text (OCR), and visual quality.'
+  );
+  const [visionResult, setVisionResult] = useState('');
+
+  // Canvas Crop / Resize Tool State
+  const [cropModalOpen, setCropModalOpen] = useState(false);
+  const [cropAspect, setCropAspect] = useState<'original' | '1:1' | '16:9' | '3:4'>('1:1');
+  const [cropMaxWidth, setCropMaxWidth] = useState<number>(1024);
+
   // Execution & Progress State
   const [busy, setBusy] = useState(false);
   const [progressStage, setProgressStage] = useState<string>('');
@@ -213,6 +229,8 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
 
   const refUploadInput = useRef<HTMLInputElement | null>(null);
   const editUploadInput = useRef<HTMLInputElement | null>(null);
+  const visionUploadA = useRef<HTMLInputElement | null>(null);
+  const visionUploadB = useRef<HTMLInputElement | null>(null);
   const disableMotion = reducedMotion || !animationsEnabled;
 
   const loadProvidersAndGallery = useCallback(async () => {
@@ -488,6 +506,113 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
     setViewerImageId(null);
   };
 
+  const runVisionAnalysis = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!visionImageA) {
+      setErrorMsg('Upload at least one image to analyze.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    setProgressPct(35);
+    setProgressStage('Analyzing visual details & OCR...');
+    try {
+      let imagePayload = visionImageA;
+      let promptPayload = visionPrompt.trim();
+      if (visionImageB) {
+        const loadImg = (src: string) =>
+          new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('Failed to decode comparison image'));
+            img.src = src;
+          });
+        const [imgA, imgB] = await Promise.all([loadImg(visionImageA), loadImg(visionImageB)]);
+        const targetH = 512;
+        const wA = Math.max(120, Math.round((imgA.width / Math.max(1, imgA.height)) * targetH));
+        const wB = Math.max(120, Math.round((imgB.width / Math.max(1, imgB.height)) * targetH));
+        const canvas = document.createElement('canvas');
+        canvas.width = wA + wB + 16;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#050507';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(imgA, 0, 0, wA, targetH);
+          ctx.drawImage(imgB, wA + 16, 0, wB, targetH);
+          imagePayload = canvas.toDataURL('image/png');
+          promptPayload = `Compare the LEFT image (Image A) and RIGHT image (Image B) carefully.\n${promptPayload}`;
+        }
+      }
+      const res = await apiJson<{ outputText: string }>('/api/creative/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'vision',
+          prompt: promptPayload,
+          imageBase64: imagePayload,
+          imageMime: 'image/png',
+        }),
+      });
+      setVisionResult(res.outputText || '');
+      setProgressPct(100);
+      setProgressStage('Vision analysis complete');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Vision analysis failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyCanvasCropResize = async () => {
+    let sourceUrl = editSourceDataUrl;
+    if (!sourceUrl && editSourceId) {
+      const resp = await apiFetch(`/api/images/file/${encodeURIComponent(editSourceId)}`);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        sourceUrl = await new Promise<string>((resolve) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ''));
+          r.readAsDataURL(blob);
+        });
+      }
+    }
+    if (!sourceUrl) return;
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to load source image'));
+      el.src = sourceUrl;
+    });
+    let sx = 0;
+    let sy = 0;
+    let sw = img.width;
+    let sh = img.height;
+    if (cropAspect !== 'original') {
+      const [rw, rh] = cropAspect.split(':').map(Number);
+      const targetRatio = rw / rh;
+      const curRatio = sw / Math.max(1, sh);
+      if (curRatio > targetRatio) {
+        sw = Math.round(sh * targetRatio);
+        sx = Math.round((img.width - sw) / 2);
+      } else {
+        sh = Math.round(sw / targetRatio);
+        sy = Math.round((img.height - sh) / 2);
+      }
+    }
+    const outW = Math.min(cropMaxWidth, sw);
+    const outH = Math.max(1, Math.round((outW / Math.max(1, sw)) * sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+    const cropped = canvas.toDataURL('image/png');
+    setEditSourceId(undefined);
+    setEditSourceDataUrl(cropped);
+    setCropModalOpen(false);
+  };
+
   const filteredGallery = useMemo(() => {
     return gallery.filter((item) => {
       if (galleryFilter === 'favorites' && !item.favorite) return false;
@@ -575,6 +700,21 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
               >
                 <Wand2 className="h-3.5 w-3.5" />
                 <span>AI Image Editor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStudioMode('analyze');
+                  setErrorMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  studioMode === 'analyze'
+                    ? 'bg-white text-black'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <ScanEye className="h-3.5 w-3.5" />
+                <span>Image Understanding</span>
               </button>
             </div>
 
@@ -839,16 +979,26 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
                         <span>{editSourceDataUrl || editSourceId ? 'Change Image' : 'Upload Image'}</span>
                       </button>
                       {(editSourceDataUrl || editSourceId) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditSourceDataUrl('');
-                            setEditSourceId(undefined);
-                          }}
-                          className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-white"
-                        >
-                          Clear
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setCropModalOpen(true)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-[#0A0B0E] px-2.5 py-1.5 text-xs text-zinc-200 hover:border-zinc-400"
+                          >
+                            <Crop className="h-3.5 w-3.5" />
+                            <span>Crop / Resize</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditSourceDataUrl('');
+                              setEditSourceId(undefined);
+                            }}
+                            className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-white"
+                          >
+                            Clear
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -970,6 +1120,155 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
                   <Wand2 className="h-4 w-4" />
                   <span>{busy ? 'Applying AI Edit...' : 'Apply AI Edit'}</span>
                 </button>
+              </form>
+            )}
+
+            {studioMode === 'analyze' && (
+              <form onSubmit={runVisionAnalysis} className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-zinc-800 bg-[#050507] p-3.5 space-y-2.5">
+                    <input
+                      ref={visionUploadA}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) readFileAsDataUrl(f, setVisionImageA);
+                        e.target.value = '';
+                      }}
+                    />
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-white">Primary Image</span>
+                      <button
+                        type="button"
+                        onClick={() => visionUploadA.current?.click()}
+                        className="text-zinc-300 hover:text-white underline"
+                      >
+                        {visionImageA ? 'Replace' : 'Upload'}
+                      </button>
+                    </div>
+                    {visionImageA ? (
+                      <img
+                        src={visionImageA}
+                        alt="Primary vision target"
+                        className="h-36 w-full rounded-lg border border-zinc-800 object-contain bg-black"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => visionUploadA.current?.click()}
+                        className="flex h-36 w-full flex-col items-center justify-center rounded-lg border border-dashed border-zinc-700 text-xs text-zinc-500 hover:border-zinc-500 hover:text-zinc-300"
+                      >
+                        <Upload className="h-5 w-5 mb-1.5" />
+                        <span>Upload Image A</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-800 bg-[#050507] p-3.5 space-y-2.5">
+                    <input
+                      ref={visionUploadB}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) readFileAsDataUrl(f, setVisionImageB);
+                        e.target.value = '';
+                      }}
+                    />
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-zinc-300">Compare Image (Optional)</span>
+                      <div className="flex items-center gap-2">
+                        {visionImageB && (
+                          <button
+                            type="button"
+                            onClick={() => setVisionImageB('')}
+                            className="text-zinc-500 hover:text-white"
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => visionUploadB.current?.click()}
+                          className="text-zinc-300 hover:text-white underline"
+                        >
+                          {visionImageB ? 'Replace' : 'Upload'}
+                        </button>
+                      </div>
+                    </div>
+                    {visionImageB ? (
+                      <img
+                        src={visionImageB}
+                        alt="Comparison vision target"
+                        className="h-36 w-full rounded-lg border border-zinc-800 object-contain bg-black"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => visionUploadB.current?.click()}
+                        className="flex h-36 w-full flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 text-xs text-zinc-600 hover:border-zinc-600 hover:text-zinc-300"
+                      >
+                        <Layers className="h-5 w-5 mb-1.5" />
+                        <span>Optional Image B</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-zinc-300 mb-2">
+                    Vision Analysis Prompt
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={visionPrompt}
+                    onChange={(e) => setVisionPrompt(e.target.value)}
+                    placeholder="Ask anything about the image(s): OCR extraction, diagram breakdown, UI/UX audit, or side-by-side comparison..."
+                    className="w-full rounded-xl border border-zinc-800 bg-[#050507] p-3.5 text-sm text-white placeholder:text-zinc-600 focus:border-zinc-400 focus:outline-none"
+                  />
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {[
+                      { label: 'Extract Text (OCR)', p: 'Extract and format all visible text, tables, and numbers accurately.' },
+                      { label: 'Diagram / Chart', p: 'Explain this diagram or chart step-by-step and summarize key insights.' },
+                      { label: 'UI / Design Critique', p: 'Audit typography, spacing, hierarchy, contrast, and usability issues.' },
+                      { label: 'Compare A vs B', p: 'List exact visual, layout, lighting, and content differences between Image A and Image B.' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setVisionPrompt(preset.p)}
+                        className="rounded-lg border border-zinc-800 bg-[#050507] px-2.5 py-1 text-[11px] text-zinc-300 hover:border-zinc-500 hover:text-white"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {errorMsg && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-3.5 text-xs text-rose-200 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                    <p>{errorMsg}</p>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy || !visionImageA}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors"
+                >
+                  <ScanEye className="h-4 w-4" />
+                  <span>{busy ? 'Analyzing Vision...' : 'Run Vision Analysis'}</span>
+                </button>
+
+                {visionResult && (
+                  <div className="rounded-xl border border-zinc-800 bg-[#050507] p-4 max-h-96 overflow-y-auto">
+                    <MarkdownRenderer content={visionResult} />
+                  </div>
+                )}
               </form>
             )}
           </div>
@@ -1557,6 +1856,80 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
                 className="rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200"
               >
                 Reuse in Studio
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Client-Side Canvas Crop & Aspect Resize Modal */}
+      {cropModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-[#0A0B0E] p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <h4 className="font-display text-base font-semibold text-white flex items-center gap-2">
+                <Crop className="h-4 w-4 text-zinc-300" />
+                <span>Crop &amp; Resize Canvas</span>
+              </h4>
+              <button
+                type="button"
+                onClick={() => setCropModalOpen(false)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-zinc-400 mb-1.5">Center Crop Aspect Ratio</label>
+                <div className="grid grid-cols-4 gap-2">
+                  {(['original', '1:1', '16:9', '3:4'] as const).map((ar) => (
+                    <button
+                      key={ar}
+                      type="button"
+                      onClick={() => setCropAspect(ar)}
+                      className={`rounded-lg border py-2 font-mono ${
+                        cropAspect === ar
+                          ? 'border-white bg-white text-black font-semibold'
+                          : 'border-zinc-800 bg-[#050507] text-zinc-300'
+                      }`}
+                    >
+                      {ar === 'original' ? 'Orig' : ar}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-zinc-400 mb-1.5">Max Output Width (px)</label>
+                <select
+                  value={cropMaxWidth}
+                  onChange={(e) => setCropMaxWidth(Number(e.target.value))}
+                  className="w-full rounded-lg border border-zinc-800 bg-[#050507] px-3 py-2 text-zinc-100"
+                >
+                  <option value={512}>512 px</option>
+                  <option value={1024}>1024 px</option>
+                  <option value={1536}>1536 px</option>
+                  <option value={2048}>2048 px</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCropModalOpen(false)}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void applyCanvasCropResize()}
+                className="rounded-lg bg-white px-4 py-1.5 font-semibold text-black hover:bg-zinc-200"
+              >
+                Apply to Editor Canvas
               </button>
             </div>
           </div>

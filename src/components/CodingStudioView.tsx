@@ -1,15 +1,19 @@
 import React, { useMemo, useState } from 'react';
+import JSZip from 'jszip';
 import {
   Code2,
   Download,
   FilePlus2,
   FolderCode,
+  GitBranch,
+  History,
   Play,
+  Search,
   ShieldAlert,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { CodeProjectFile } from '../types/strange';
+import type { CodeFileVersion, CodeProjectFile } from '../types/strange';
 import { apiJson, downloadBlob } from '../utils/api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -41,6 +45,7 @@ const LANGUAGE_TEMPLATES: Record<CodeProjectFile['language'], string> = {
   python: `def analyze_sequence(values: list[float]) -> dict[str, float]:\n    if not values:\n        return {"count": 0, "mean": 0.0}\n    return {"count": len(values), "mean": sum(values) / len(values)}\n`,
   java: `public class Main {\n    public static void main(String[] args) {\n        System.out.println("STRANGE 11 Developer Studio");\n    }\n}`,
   cpp: `#include <iostream>\n\nint main() {\n    std::cout << "STRANGE 11 C++ Module" << std::endl;\n    return 0;\n}`,
+  sql: `SELECT\n  model_id,\n  COUNT(*) AS total_calls,\n  ROUND(AVG(latency_ms), 2) AS avg_latency_ms\nFROM strange11_usage_logs\nGROUP BY model_id\nORDER BY total_calls DESC;`,
 };
 
 export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
@@ -48,6 +53,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
   onCodeFilesChange,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(codeFiles[0]?.id || null);
+  const [projectSearch, setProjectSearch] = useState('');
   const [newPath, setNewPath] = useState('');
   const [newLang, setNewLang] = useState<CodeProjectFile['language']>('typescript');
   const [aiPrompt, setAiPrompt] = useState('');
@@ -57,12 +63,50 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [sandboxDoc, setSandboxDoc] = useState<string>('');
   const [sandboxVisible, setSandboxVisible] = useState(false);
+  const [showDiffViewer, setShowDiffViewer] = useState(false);
+  const [selectedVersionId, setSelectedVersionId] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<CodeProjectFile | null>(null);
 
   const activeFile = useMemo(
     () => codeFiles.find((f) => f.id === selectedId) || codeFiles[0] || null,
     [codeFiles, selectedId]
   );
+
+  const visibleCodeFiles = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return codeFiles;
+    return codeFiles.filter(
+      (f) => f.path.toLowerCase().includes(q) || f.content.toLowerCase().includes(q)
+    );
+  }, [codeFiles, projectSearch]);
+
+  const activeVersions = activeFile?.versions || [];
+  const comparedVersion = useMemo(
+    () =>
+      activeVersions.find((v) => v.id === selectedVersionId) ||
+      activeVersions[0] ||
+      null,
+    [activeVersions, selectedVersionId]
+  );
+
+  const diffLines = useMemo(() => {
+    if (!activeFile || !comparedVersion) return [];
+    const oldLines = comparedVersion.content.split('\n');
+    const newLines = activeFile.content.split('\n');
+    const maxLen = Math.max(oldLines.length, newLines.length);
+    const out: Array<{ type: 'same' | 'del' | 'add'; line: string; num: number }> = [];
+    for (let i = 0; i < maxLen; i++) {
+      const o = oldLines[i];
+      const n = newLines[i];
+      if (o === n && o !== undefined) {
+        out.push({ type: 'same', line: o, num: i + 1 });
+      } else {
+        if (o !== undefined) out.push({ type: 'del', line: o, num: i + 1 });
+        if (n !== undefined) out.push({ type: 'add', line: n, num: i + 1 });
+      }
+    }
+    return out;
+  }, [activeFile, comparedVersion]);
 
   const lineNumbers = useMemo(() => {
     const count = (activeFile?.content || '').split('\n').length;
@@ -79,6 +123,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
       language: newLang,
       content: LANGUAGE_TEMPLATES[newLang],
       updatedAt: new Date().toISOString(),
+      versions: [],
     };
     onCodeFilesChange([file, ...codeFiles]);
     setSelectedId(file.id);
@@ -94,22 +139,66 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
     );
   };
 
-  const handleAiAssist = async (
-    action: 'generate' | 'debug' | 'explain_error' | 'review' | 'explain' | 'docs'
-  ) => {
+  const handleSaveSnapshot = () => {
     if (!activeFile) return;
+    const ver: CodeFileVersion = {
+      id: `ver_${Date.now()}`,
+      label: `v${(activeFile.versions?.length || 0) + 1} · ${new Date().toLocaleTimeString()}`,
+      content: activeFile.content,
+      createdAt: new Date().toISOString(),
+    };
+    onCodeFilesChange(
+      codeFiles.map((f) =>
+        f.id === activeFile.id
+          ? { ...f, versions: [ver, ...(f.versions || [])].slice(0, 15) }
+          : f
+      )
+    );
+    setSelectedVersionId(ver.id);
+    setShowDiffViewer(true);
+  };
+
+  const handleExportZip = async () => {
+    if (codeFiles.length === 0) return;
+    const zip = new JSZip();
+    codeFiles.forEach((f) => {
+      const safeRel = f.path.replace(/^\/+/, '') || `file-${f.id}.txt`;
+      zip.file(safeRel, f.content);
+    });
+    const blob = await zip.generateAsync({ type: 'blob' });
+    downloadBlob(`strange11-code-project-${Date.now()}.zip`, blob, 'application/zip');
+  };
+
+  const handleAiAssist = async (
+    action:
+      | 'generate'
+      | 'debug'
+      | 'explain_error'
+      | 'review'
+      | 'explain'
+      | 'docs'
+      | 'refactor'
+      | 'tests'
+      | 'project_analyze'
+  ) => {
+    if (!activeFile && action !== 'project_analyze') return;
     setBusy(true);
     setError(null);
     try {
+      const allFilesSummary =
+        action === 'project_analyze'
+          ? codeFiles.map((f) => `--- ${f.path} (${f.language}) ---\n${f.content}`).join('\n\n')
+          : undefined;
       const res = await apiJson<{ output: string }>('/api/coding/assist', {
         method: 'POST',
         body: JSON.stringify({
           action,
-          language: activeFile.language,
-          code: activeFile.content,
+          language: activeFile?.language || 'typescript',
+          code: activeFile?.content || '',
           prompt: aiPrompt.trim() || undefined,
           errorText: errorInput.trim() || undefined,
-          filePath: activeFile.path,
+          filePath: activeFile?.path || `${codeFiles.length} project files`,
+          allFilesSummary,
         }),
       });
       setAiOutput(res.output);
@@ -168,26 +257,31 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
             STRANGE Developer Studio
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Multi-file editor (Python, Java, JS, TS, C++, HTML, CSS), AI engineering tools, and isolated browser sandbox.
+            Multi-file editor (Python, Java, JS, TS, C++, SQL, HTML, CSS), refactoring, tests, version diffing, and ZIP export.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {codeFiles.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                downloadBlob(
-                  `strange11-project-${Date.now()}.json`,
-                  JSON.stringify(codeFiles, null, 2),
-                  'application/json'
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export Project</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleAiAssist('project_analyze')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-400 hover:bg-cyan-500/20 disabled:opacity-40 whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Analyze Project</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExportZip()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export ZIP</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -201,6 +295,19 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
         {/* File Explorer Rail */}
         <aside className="lg:col-span-3 flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#080D18] overflow-hidden">
+          <div className="p-2.5 border-b border-slate-200 dark:border-slate-800">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={projectSearch}
+                onChange={(e) => setProjectSearch(e.target.value)}
+                placeholder="Search across files..."
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#050912] pl-7 pr-2.5 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
           <form
             onSubmit={handleCreateFile}
             className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2"
@@ -209,7 +316,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
               type="text"
               value={newPath}
               onChange={(e) => setNewPath(e.target.value)}
-              placeholder="src/utils.ts or main.py"
+              placeholder="src/utils.ts or query.sql"
               className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#050912] px-2.5 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
             />
             <div className="flex items-center gap-1.5">
@@ -222,6 +329,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
                 <option value="typescript">TypeScript</option>
                 <option value="javascript">JavaScript</option>
                 <option value="python">Python</option>
+                <option value="sql">SQL</option>
                 <option value="java">Java</option>
                 <option value="cpp">C++</option>
                 <option value="html">HTML</option>
@@ -239,7 +347,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
           </form>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60">
-            {codeFiles.map((file) => (
+            {visibleCodeFiles.map((file) => (
               <div
                 key={file.id}
                 onClick={() => setSelectedId(file.id)}
@@ -277,13 +385,36 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <Code2 className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
                   <span className="font-mono font-semibold truncate">{activeFile.path}</span>
                   <span className="text-slate-500 uppercase">{activeFile.language}</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveSnapshot}
+                    title="Save Version Snapshot"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs hover:border-cyan-500"
+                  >
+                    <History className="h-3 w-3 text-cyan-500" />
+                    <span>Snapshot</span>
+                  </button>
+                  {activeVersions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDiffViewer((v) => !v)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs ${
+                        showDiffViewer
+                          ? 'border-cyan-500 bg-cyan-500/10 text-cyan-400'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <GitBranch className="h-3 w-3" />
+                      <span>Diff ({activeVersions.length})</span>
+                    </button>
+                  )}
                   {isWebPreviewable ? (
                     <button
                       type="button"
@@ -295,7 +426,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
                     </button>
                   ) : (
                     <span
-                      title="Only browser HTML/CSS/JS runs in the sandbox; Python/Java/C++ are never executed on the server for safety."
+                      title="Only browser HTML/CSS/JS runs in the sandbox; backend/DB languages are analyzed statically for safety."
                       className="inline-flex items-center gap-1 text-[11px] text-amber-500"
                     >
                       <ShieldAlert className="h-3 w-3" />
@@ -331,9 +462,69 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
                   onChange={(e) => handleUpdateContent(e.target.value)}
                   spellCheck={false}
                   aria-label={`Code editor for ${activeFile.path}`}
-                  className="flex-1 resize-none bg-transparent p-3 leading-5 text-slate-100 focus:outline-none min-h-[320px]"
+                  className="flex-1 resize-none bg-transparent p-3 leading-5 text-slate-100 focus:outline-none min-h-[280px]"
                 />
               </div>
+
+              {/* Version Snapshot & Line Diff Viewer */}
+              {showDiffViewer && comparedVersion && (
+                <div className="border-t border-slate-800 bg-[#04070E] max-h-56 overflow-auto p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-cyan-400">Diff vs Snapshot:</span>
+                      <select
+                        value={comparedVersion.id}
+                        onChange={(e) => setSelectedVersionId(e.target.value)}
+                        className="rounded border border-slate-700 bg-[#070B14] px-2 py-1 text-xs text-slate-200"
+                      >
+                        {activeVersions.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateContent(comparedVersion.content)}
+                        className="rounded border border-amber-500/40 px-2 py-0.5 text-[11px] text-amber-300 hover:bg-amber-500/10"
+                      >
+                        Restore Snapshot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowDiffViewer(false)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        Hide
+                      </button>
+                    </div>
+                  </div>
+                  <div className="font-mono text-[11px] leading-5 rounded border border-slate-800 bg-[#050912] p-2">
+                    {diffLines.map((d, idx) => (
+                      <div
+                        key={idx}
+                        className={
+                          d.type === 'add'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : d.type === 'del'
+                              ? 'bg-rose-500/15 text-rose-300'
+                              : 'text-slate-500'
+                        }
+                      >
+                        <span className="inline-block w-8 select-none opacity-60 tabular-nums">
+                          {d.num}
+                        </span>
+                        <span className="inline-block w-4 select-none">
+                          {d.type === 'add' ? '+' : d.type === 'del' ? '-' : ' '}
+                        </span>
+                        <span className="whitespace-pre-wrap">{d.line || ' '}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Isolated Sandbox Iframe */}
               {sandboxVisible && (
@@ -367,7 +558,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
               type="text"
               value={aiPrompt}
               onChange={(e) => setAiPrompt(e.target.value)}
-              placeholder="Generation task / instructions (optional)..."
+              placeholder="Generation task / refactoring instructions..."
               className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#050912] px-3 py-1.5 text-xs focus:border-cyan-500 focus:outline-none"
             />
             <input
@@ -381,9 +572,11 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
               {(
                 [
                   { id: 'generate', label: 'Generate' },
+                  { id: 'refactor', label: 'Refactor' },
+                  { id: 'tests', label: 'Gen Tests' },
                   { id: 'debug', label: 'Debug' },
                   { id: 'explain_error', label: 'Explain Error' },
-                  { id: 'review', label: 'Code Review' },
+                  { id: 'review', label: 'Review' },
                   { id: 'explain', label: 'Explain' },
                   { id: 'docs', label: 'Docs' },
                 ] as const
@@ -393,7 +586,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
                   type="button"
                   disabled={busy || !activeFile}
                   onClick={() => handleAiAssist(act.id)}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/60 hover:text-cyan-400 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/60 hover:text-cyan-400 disabled:opacity-40 whitespace-nowrap"
                 >
                   <Sparkles className="h-3 w-3 text-cyan-500" />
                   <span>{act.label}</span>
@@ -406,7 +599,7 @@ export const CodingStudioView: React.FC<CodingStudioViewProps> = ({
             {busy && <p className="text-xs text-cyan-500">Running engineering analysis...</p>}
             {!aiOutput && !busy && (
               <p className="text-xs text-slate-500 text-center py-10">
-                Use Generate, Debug, Explain Error, Review, Explain, or Docs to assist with the active file.
+                Use Generate, Refactor, Gen Tests, Debug, Explain Error, Review, Docs, or Analyze Project.
               </p>
             )}
             {aiOutput && !busy && (

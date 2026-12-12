@@ -20,7 +20,7 @@ import type {
   ReminderItem,
   TodoItem,
 } from '../types/strange';
-import { apiJson, downloadBlob } from '../utils/api';
+import { apiFetch, apiJson, downloadBlob } from '../utils/api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -211,8 +211,10 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
   const [transOutput, setTransOutput] = useState('');
   const [transBusy, setTransBusy] = useState(false);
 
-  // AI Workspace Generators (Study / Email / Document / Presentation)
-  const [genKind, setGenKind] = useState<'study' | 'email' | 'document' | 'presentation'>('email');
+  // AI Workspace Generators (Study / Quiz / Summarize / Email / Document / Presentation)
+  const [genKind, setGenKind] = useState<
+    'study' | 'quiz' | 'summarize' | 'email' | 'document' | 'presentation'
+  >('email');
   const [genFieldA, setGenFieldA] = useState('');
   const [genFieldB, setGenFieldB] = useState('');
   const [genFieldC, setGenFieldC] = useState('');
@@ -370,9 +372,24 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
     try {
       const payloadMap: Record<typeof genKind, Record<string, string>> = {
         study: { topic: genFieldA, level: genFieldB || 'Intermediate', language },
+        quiz: {
+          topic: genFieldA,
+          difficulty: genFieldB || 'Mixed',
+          count: genFieldC || '6',
+          language,
+        },
+        summarize: {
+          text: genFieldB || genFieldA,
+          style: genFieldA || 'Executive Bullets',
+          language,
+        },
         email: { recipient: genFieldA, purpose: genFieldB, points: genFieldC, language },
         document: { title: genFieldA, instructions: genFieldB },
-        presentation: { topic: genFieldA, audience: genFieldB || 'Executive Team', slideCount: genFieldC || '8' },
+        presentation: {
+          topic: genFieldA,
+          audience: genFieldB || 'Executive Team',
+          slideCount: genFieldC || '8',
+        },
       };
       const res = await apiJson<{ output: string }>('/api/ai/tool-run', {
         method: 'POST',
@@ -383,6 +400,37 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
       setGenOutput(err instanceof Error ? err.message : 'Generation failed');
     } finally {
       setGenBusy(false);
+    }
+  };
+
+  const handleExportToolReport = async (format: 'md' | 'pdf' | 'docx') => {
+    if (!genOutput) return;
+    if (format === 'md') {
+      downloadBlob(
+        `strange11-${genKind}-${Date.now()}.md`,
+        genOutput,
+        'text/markdown; charset=utf-8'
+      );
+      return;
+    }
+    try {
+      const resp = await apiFetch('/api/files/generate-report', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: `STRANGE 11 ${genKind.toUpperCase()}`,
+          format,
+          content: genOutput,
+        }),
+      });
+      if (!resp.ok) throw new Error('Export failed');
+      const blob = await resp.blob();
+      downloadBlob(
+        `strange11-${genKind}-${Date.now()}.${format}`,
+        blob,
+        resp.headers.get('Content-Type') || 'application/octet-stream'
+      );
+    } catch (err) {
+      setGenOutput((prev) => `${prev}\n\n> Export error: ${err instanceof Error ? err.message : 'Failed'}`);
     }
   };
 
@@ -902,7 +950,7 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
         </div>
       )}
 
-      {/* STUDY / EMAIL / DOCUMENT / PRESENTATION WORKSPACE */}
+      {/* STUDY / QUIZ / SUMMARIZER / EMAIL / DOCUMENT / PRESENTATION WORKSPACE */}
       {subTab === 'workspace' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form
@@ -914,6 +962,8 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
                 [
                   { id: 'email', label: 'Email Draft', icon: <Mail className="h-3.5 w-3.5" /> },
                   { id: 'study', label: 'Study Tutor', icon: <GraduationCap className="h-3.5 w-3.5" /> },
+                  { id: 'quiz', label: 'Quiz Generator', icon: <CheckSquare className="h-3.5 w-3.5" /> },
+                  { id: 'summarize', label: 'Summarizer', icon: <BookOpen className="h-3.5 w-3.5" /> },
                   { id: 'document', label: 'Document', icon: <FileText className="h-3.5 w-3.5" /> },
                   { id: 'presentation', label: 'Slides', icon: <Presentation className="h-3.5 w-3.5" /> },
                 ] as const
@@ -927,7 +977,7 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
                     setGenFieldB('');
                     setGenFieldC('');
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
                     genKind === k.id
                       ? 'bg-blue-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
@@ -948,14 +998,18 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
                   ? 'Recipient (e.g. Engineering Lead)'
                   : genKind === 'study'
                     ? 'Study topic (e.g. Quantum Entanglement)'
-                    : genKind === 'document'
-                      ? 'Document title'
-                      : 'Presentation topic'
+                    : genKind === 'quiz'
+                      ? 'Quiz topic (e.g. Linear Algebra Eigenvalues)'
+                      : genKind === 'summarize'
+                        ? 'Summary style (e.g. Executive Bullets, One Paragraph, Study Notes)'
+                        : genKind === 'document'
+                          ? 'Document title'
+                          : 'Presentation topic'
               }
               className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-cyan-500 focus:outline-none"
             />
             <textarea
-              rows={4}
+              rows={genKind === 'summarize' ? 7 : 4}
               value={genFieldB}
               onChange={(e) => setGenFieldB(e.target.value)}
               placeholder={
@@ -963,19 +1017,27 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
                   ? 'Purpose of email...'
                   : genKind === 'study'
                     ? 'Level (Beginner / Intermediate / Advanced)'
-                    : genKind === 'document'
-                      ? 'Instructions and required sections...'
-                      : 'Target audience (e.g. Investors, Students)'
+                    : genKind === 'quiz'
+                      ? 'Difficulty (Beginner / Intermediate / Advanced / Mixed)'
+                      : genKind === 'summarize'
+                        ? 'Paste article, transcript, or notes to summarize...'
+                        : genKind === 'document'
+                          ? 'Instructions and required sections...'
+                          : 'Target audience (e.g. Investors, Students)'
               }
               className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-cyan-500 focus:outline-none"
             />
-            {(genKind === 'email' || genKind === 'presentation') && (
+            {(genKind === 'email' || genKind === 'presentation' || genKind === 'quiz') && (
               <input
                 type="text"
                 value={genFieldC}
                 onChange={(e) => setGenFieldC(e.target.value)}
                 placeholder={
-                  genKind === 'email' ? 'Key points to include...' : 'Slide count (e.g. 8)'
+                  genKind === 'email'
+                    ? 'Key points to include...'
+                    : genKind === 'quiz'
+                      ? 'Number of questions (e.g. 6)'
+                      : 'Slide count (e.g. 8)'
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-cyan-500 focus:outline-none"
               />
@@ -983,7 +1045,7 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
 
             <button
               type="submit"
-              disabled={genBusy || !genFieldA.trim()}
+              disabled={genBusy || (!genFieldA.trim() && !genFieldB.trim())}
               className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
             >
               {genBusy ? 'Generating...' : 'Generate'}
@@ -991,30 +1053,42 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
           </form>
 
           <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] p-5 flex flex-col gap-3">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
               <span className="text-xs font-medium text-slate-500">Workspace Output</span>
               {genOutput && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadBlob(
-                      `strange11-${genKind}-${Date.now()}.md`,
-                      genOutput,
-                      'text/markdown; charset=utf-8'
-                    )
-                  }
-                  className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-cyan-400 hover:underline"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Download .MD</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportToolReport('md')}
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-cyan-400 hover:underline whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>.MD</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportToolReport('pdf')}
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-cyan-400 hover:underline whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>.PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportToolReport('docx')}
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-cyan-400 hover:underline whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>.DOCX</span>
+                  </button>
+                </div>
               )}
             </div>
             {genOutput ? (
               <MarkdownRenderer content={genOutput} />
             ) : (
               <p className="text-sm text-slate-500 py-8 text-center">
-                Select a tool on the left to draft an email, build a study guide, write a document, or outline a presentation.
+                Select a tool on the left to draft an email, generate a practice quiz, summarize text, build a study guide, write a document, or outline a presentation.
               </p>
             )}
           </div>

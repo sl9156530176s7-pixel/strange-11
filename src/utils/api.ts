@@ -1,4 +1,5 @@
 let inMemoryToken: string | null = null;
+let inMemoryOwnerToken: string | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
@@ -6,6 +7,14 @@ export function setAuthToken(token: string | null): void {
 
 export function getAuthToken(): string | null {
   return inMemoryToken;
+}
+
+export function setOwnerToken(token: string | null): void {
+  inMemoryOwnerToken = token;
+}
+
+export function getOwnerToken(): string | null {
+  return inMemoryOwnerToken;
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -22,6 +31,9 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   const headers = new Headers(init.headers);
   if (inMemoryToken) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
+  }
+  if (inMemoryOwnerToken) {
+    headers.set('X-Owner-Token', inMemoryOwnerToken);
   }
   if (!headers.has('Content-Type') && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');

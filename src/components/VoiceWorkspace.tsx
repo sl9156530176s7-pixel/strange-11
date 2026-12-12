@@ -297,8 +297,13 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
         {/* Main Studio Stage: Core + Waveform + Voice Preview Console | Voice Settings */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Stage: Core + Real-Time Waveform + Preview Console + Live Audio */}
-          <div className="lg:col-span-7 flex flex-col justify-between gap-6 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#080D18] p-6">
-            <div className="flex items-center justify-between text-xs text-slate-500">
+          <div className="relative overflow-hidden lg:col-span-7 flex flex-col justify-between gap-6 rounded-2xl border border-slate-200 dark:border-slate-800/80 glass-hud p-6">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 hud-grid-bg opacity-45" />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/55 to-transparent"
+            />
+            <div className="relative z-10 flex items-center justify-between text-xs text-slate-500">
               <span className="font-mono uppercase tracking-wider">
                 STRANGE 11 Executive Voice Studio
               </span>
@@ -312,7 +317,7 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
             </div>
 
             {/* Holographic Core & True Acoustic Waveform */}
-            <div className="flex flex-col items-center gap-4 py-2">
+            <div className="relative z-10 flex flex-col items-center gap-4 py-2">
               <StrangeCore
                 state={coreState}
                 amplitude={liveAmplitude}
@@ -330,19 +335,19 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
               {/* Real 24-Band Acoustic Waveform Visualizer */}
               <div
                 aria-label="Audio output waveform"
-                className="flex h-10 w-full max-w-sm items-center justify-center gap-1 rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-slate-50 dark:bg-[#050912] px-4"
+                className="flex h-12 w-full max-w-md items-center justify-center gap-1 rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-white/80 dark:bg-[#040812]/90 px-4 backdrop-blur-md"
               >
                 {waveformBars.map((bar, idx) => (
                   <span
                     key={idx}
-                    className={`w-1.5 h-7 rounded-full transition-transform duration-75 ${
+                    className={`w-1.5 h-8 rounded-full transition-transform duration-75 ${
                       ttsState === 'playing' || liveStatus === 'speaking' || dictating
-                        ? 'bg-gradient-to-t from-blue-600 to-cyan-300'
+                        ? 'bg-gradient-to-t from-blue-600 via-cyan-400 to-sky-200'
                         : ttsState === 'paused'
                           ? 'bg-amber-400/70'
                           : 'bg-slate-400/35 dark:bg-slate-700/60'
                     }`}
-                    style={{ transform: `scaleY(${Math.max(0.12, Math.min(1, bar))})` }}
+                    style={{ transform: `scaleY(${Math.max(0.14, Math.min(1, bar))})` }}
                   />
                 ))}
               </div>

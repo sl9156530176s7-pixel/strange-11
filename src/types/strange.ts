@@ -1,4 +1,13 @@
-export type AIProviderId = 'gemini' | 'openai' | 'anthropic' | 'openrouter';
+export type AIProviderId = 'gemini' | 'openai' | 'anthropic' | 'openrouter' | 'local';
+
+export type ModelCategory =
+  | 'QUICK'
+  | 'ADVANCED'
+  | 'CODING'
+  | 'RESEARCH'
+  | 'CREATIVE'
+  | 'VISION'
+  | 'VOICE';
 
 export type AIMode =
   | 'auto'
@@ -37,6 +46,7 @@ export type WorkspaceTab =
   | 'youtube'
   | 'files'
   | 'documents'
+  | 'projects'
   | 'coding'
   | 'image_studio'
   | 'creative'
@@ -44,6 +54,8 @@ export type WorkspaceTab =
   | 'memory'
   | 'tasks'
   | 'history'
+  | 'usage'
+  | 'admin'
   | 'settings'
   | 'about';
 
@@ -56,11 +68,14 @@ export interface ModelDescriptor {
   name: string;
   provider: AIProviderId;
   providerLabel: string;
+  category: ModelCategory;
   description: string;
   strengths: string[];
   connected: boolean;
   requiresEnvKey: string;
   isLiveVoice?: boolean;
+  supportsVision?: boolean;
+  supportsStreaming?: boolean;
 }
 
 export interface ModelPerformanceStat {
@@ -73,11 +88,45 @@ export interface ModelPerformanceStat {
   lastLatencyMs: number;
   lastUsedAt: string | null;
   lastError: string | null;
+  promptTokens?: number;
+  candidatesTokens?: number;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
+  rateLimitHits?: number;
+}
+
+export interface UsageHistoryEntry {
+  id: string;
+  timestamp: string;
+  modelId: string;
+  endpoint: string;
+  outcome: 'success' | 'fallback' | 'error';
+  latencyMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  tokensEstimated: boolean;
+  estimatedCostUsd: number;
+}
+
+export interface UsageSummaryPayload {
+  stats: ModelPerformanceStat[];
+  recentEntries: UsageHistoryEntry[];
+  totals: {
+    totalCalls: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+    rateLimitHits: number;
+    storageBytes: number;
+  };
+  costDisclaimer: string;
+  limitsNote: string;
 }
 
 export interface GroundingSource {
   title: string;
   uri: string;
+  reliabilityTier?: 'official_or_academic' | 'reputable_news_or_docs' | 'general_web';
 }
 
 export interface ChatAttachmentRef {
@@ -100,11 +149,20 @@ export interface ChatMessage {
   sources?: GroundingSource[];
   attachments?: ChatAttachmentRef[];
   viaVoice?: boolean;
+  followUps?: string[];
+  tokenUsage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+  };
 }
 
 export interface Conversation {
   id: string;
   title: string;
+  folder?: string;
+  parentConversationId?: string;
+  branchedFromMessageId?: string;
   createdAt: string;
   updatedAt: string;
   isPinned: boolean;
@@ -163,6 +221,7 @@ export interface ResearchHistoryItem {
   level: ResearchLevel;
   reportMarkdown: string;
   sources: GroundingSource[];
+  subtopics?: string[];
   createdAt: string;
 }
 
@@ -174,12 +233,20 @@ export interface SavedSourceItem {
   savedAt: string;
 }
 
+export interface CodeFileVersion {
+  id: string;
+  label: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface CodeProjectFile {
   id: string;
   path: string;
-  language: 'python' | 'java' | 'javascript' | 'typescript' | 'cpp' | 'html' | 'css';
+  language: 'python' | 'java' | 'javascript' | 'typescript' | 'cpp' | 'html' | 'css' | 'sql';
   content: string;
   updatedAt: string;
+  versions?: CodeFileVersion[];
 }
 
 export interface CreativeProjectItem {
@@ -337,6 +404,16 @@ export interface AppSettings {
   reducedMotion: boolean;
   animationsEnabled: boolean;
   operatorName?: string;
+  assistantTitle?: string;
+  customOwnerInstructions?: string;
+  hiddenModules?: WorkspaceTab[];
+}
+
+export interface OwnerStatus {
+  configuredViaEnv: boolean;
+  claimed: boolean;
+  setupRequired: boolean;
+  ownerUnlocked: boolean;
 }
 
 export interface LoginHistoryEntry {
@@ -443,6 +520,60 @@ export interface GeneratedImageItem {
   notesText?: string;
 }
 
+export interface ProjectDocumentArtifact {
+  id: string;
+  title: string;
+  kind: 'doc' | 'research' | 'code' | 'presentation';
+  content: string;
+  updatedAt: string;
+}
+
+export interface ProjectVersionSnapshot {
+  id: string;
+  label: string;
+  snapshotAt: string;
+  documents: ProjectDocumentArtifact[];
+}
+
+export interface ProjectWorkspaceItem {
+  id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  documents: ProjectDocumentArtifact[];
+  versions: ProjectVersionSnapshot[];
+  updatedAt: string;
+}
+
+export interface SavedVideoCollection {
+  id: string;
+  name: string;
+  videos: YouTubeVideoResult[];
+  createdAt: string;
+}
+
+export interface KnowledgeCollection {
+  id: string;
+  name: string;
+  description: string;
+  fileIds: string[];
+  memoryIds: string[];
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  action: string;
+  actor: 'owner' | 'user' | 'system';
+  detail: string;
+}
+
+export interface AdminFeatureConfig {
+  maintenanceBanner: string;
+  disabledTabs: WorkspaceTab[];
+}
+
 export interface WorkspaceSnapshot {
   schemaVersion?: number;
   conversations: Conversation[];
@@ -456,6 +587,10 @@ export interface WorkspaceSnapshot {
   creativeProjects: CreativeProjectItem[];
   generatedImages?: GeneratedImageItem[];
   agentTasks: AgentTask[];
+  projects?: ProjectWorkspaceItem[];
+  videoCollections?: SavedVideoCollection[];
+  knowledgeCollections?: KnowledgeCollection[];
   settings: AppSettings;
 }
+
 

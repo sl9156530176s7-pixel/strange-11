@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Activity,
   BarChart3,
   Bot,
   Brain,
   Clock,
   Code2,
   FileText,
+  FolderKanban,
   FolderOpen,
   Globe,
   Home,
@@ -18,14 +20,18 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  ShieldCheck,
+  SlidersHorizontal,
   Wand2,
   X,
   Youtube,
 } from 'lucide-react';
 import { AboutView } from './components/AboutView';
+import { AdminControlView } from './components/AdminControlView';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { CodingStudioView } from './components/CodingStudioView';
 import { CreativeStudioView } from './components/CreativeStudioView';
+import { CustomizeDrawer } from './components/CustomizeDrawer';
 import { DataAnalysisView } from './components/DataAnalysisView';
 import { DocumentIntelligenceView } from './components/DocumentIntelligenceView';
 import { FileWorkspaceView } from './components/FileWorkspaceView';
@@ -34,16 +40,20 @@ import { HomeDashboard } from './components/HomeDashboard';
 import { ImageStudioView } from './components/ImageStudioView';
 import { MemoryView } from './components/MemoryView';
 import { NameOnboardingModal } from './components/NameOnboardingModal';
+import { NeuralBackdrop } from './components/NeuralBackdrop';
+import { ProjectWorkspaceView } from './components/ProjectWorkspaceView';
 import { ResearchView } from './components/ResearchView';
 import { SettingsView } from './components/SettingsView';
 import { StartupIntro } from './components/StartupIntro';
 import { StrangeCore } from './components/StrangeCore';
 import { TasksAgentView } from './components/TasksAgentView';
+import { UsageView } from './components/UsageView';
 import { VoiceOverlay } from './components/VoiceOverlay';
 import { VoiceWorkspace } from './components/VoiceWorkspace';
 import { YouTubeView } from './components/YouTubeView';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
 import type {
+  AdminFeatureConfig,
   AgentTask,
   AIMode,
   AppSettings,
@@ -53,13 +63,17 @@ import type {
   CoreState,
   CreativeProjectItem,
   GroundingSource,
+  KnowledgeCollection,
   MemoryEntry,
   ModelDescriptor,
   ModelPerformanceStat,
   NoteItem,
+  OwnerStatus,
+  ProjectWorkspaceItem,
   ReminderItem,
   ResearchHistoryItem,
   SavedSourceItem,
+  SavedVideoCollection,
   ServiceCapabilities,
   TodoItem,
   UserAccount,
@@ -67,7 +81,7 @@ import type {
   WorkspaceTab,
   YouTubeVideoResult,
 } from './types/strange';
-import { apiFetch, apiJson, getAuthToken, setAuthToken } from './utils/api';
+import { apiFetch, apiJson, getAuthToken, setAuthToken, setOwnerToken } from './utils/api';
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
@@ -121,8 +135,15 @@ export default function App() {
   const [codeFiles, setCodeFiles] = useState<CodeProjectFile[]>([]);
   const [creativeProjects, setCreativeProjects] = useState<CreativeProjectItem[]>([]);
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
+  const [projects, setProjects] = useState<ProjectWorkspaceItem[]>([]);
+  const [videoCollections, setVideoCollections] = useState<SavedVideoCollection[]>([]);
+  const [knowledgeCollections, setKnowledgeCollections] = useState<KnowledgeCollection[]>([]);
   const [files, setFiles] = useState<WorkspaceFile[]>([]);
   const [docIntelFileId, setDocIntelFileId] = useState<string | null>(null);
+  const [adminConfig, setAdminConfig] = useState<AdminFeatureConfig>({
+    maintenanceBanner: '',
+    disabledTabs: [],
+  });
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -168,6 +189,13 @@ export default function App() {
   >([]);
 
   const [voiceOverlayOpen, setVoiceOverlayOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [ownerStatus, setOwnerStatus] = useState<OwnerStatus>({
+    configuredViaEnv: false,
+    claimed: false,
+    setupRequired: false,
+    ownerUnlocked: false,
+  });
   const [loadedFromServer, setLoadedFromServer] = useState(false);
 
   // Sync theme, font size & UI preferences
@@ -200,12 +228,15 @@ export default function App() {
 
   const refreshSystemDiagnostics = useCallback(async () => {
     try {
-      const [hRes, capRes, modRes] = await Promise.all([
+      const [hRes, capRes, modRes, ownRes] = await Promise.all([
         apiJson<{ ok: boolean; geminiConfigured: boolean }>('/api/health').catch(() => null),
-        apiJson<{ capabilities: ServiceCapabilities }>('/api/capabilities').catch(() => null),
+        apiJson<{ capabilities: ServiceCapabilities; adminConfig?: AdminFeatureConfig }>(
+          '/api/capabilities'
+        ).catch(() => null),
         apiJson<{ models: ModelDescriptor[]; stats: ModelPerformanceStat[] }>('/api/models').catch(
           () => null
         ),
+        apiJson<OwnerStatus>('/api/owner/status').catch(() => null),
       ]);
       if (hRes) {
         setHealthStatus({
@@ -213,10 +244,16 @@ export default function App() {
           status: hRes.ok ? 'online' : 'degraded',
         });
       }
-      if (capRes) setCapabilities(capRes.capabilities);
+      if (capRes) {
+        setCapabilities(capRes.capabilities);
+        if (capRes.adminConfig) setAdminConfig(capRes.adminConfig);
+      }
       if (modRes) {
         setModels(modRes.models);
         setModelStats(modRes.stats);
+      }
+      if (ownRes) {
+        setOwnerStatus(ownRes);
       }
     } catch (err) {
       console.error('Diagnostics error:', err);
@@ -236,6 +273,59 @@ export default function App() {
     }
   }, []);
 
+  const handleClaimOwnerPasscode = useCallback(
+    async (passcode: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await apiJson<OwnerStatus & { ownerToken: string }>('/api/owner/setup', {
+          method: 'POST',
+          body: JSON.stringify({ passcode }),
+        });
+        setOwnerToken(res.ownerToken);
+        setOwnerStatus({
+          configuredViaEnv: res.configuredViaEnv,
+          claimed: res.claimed,
+          setupRequired: res.setupRequired,
+          ownerUnlocked: true,
+        });
+        await refreshModels();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Owner setup failed' };
+      }
+    },
+    [refreshModels]
+  );
+
+  const handleUnlockOwner = useCallback(
+    async (passcode: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await apiJson<OwnerStatus & { ownerToken: string }>('/api/owner/unlock', {
+          method: 'POST',
+          body: JSON.stringify({ passcode }),
+        });
+        setOwnerToken(res.ownerToken);
+        setOwnerStatus({
+          configuredViaEnv: res.configuredViaEnv,
+          claimed: res.claimed,
+          setupRequired: res.setupRequired,
+          ownerUnlocked: true,
+        });
+        await refreshModels();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Unlock failed' };
+      }
+    },
+    [refreshModels]
+  );
+
+  const handleLockOwner = useCallback(() => {
+    setOwnerToken(null);
+    setOwnerStatus((prev) => ({ ...prev, ownerUnlocked: false }));
+    void apiFetch('/api/owner/lock', { method: 'POST' }).catch(() => undefined);
+    setActiveTab((prev) => (prev === 'coding' || prev === 'admin' ? 'home' : prev));
+  }, []);
+
   const refreshWorkspace = useCallback(async () => {
     try {
       const state = await apiJson<{
@@ -249,6 +339,9 @@ export default function App() {
         codeFiles?: CodeProjectFile[];
         creativeProjects?: CreativeProjectItem[];
         agentTasks?: AgentTask[];
+        projects?: ProjectWorkspaceItem[];
+        videoCollections?: SavedVideoCollection[];
+        knowledgeCollections?: KnowledgeCollection[];
         files: WorkspaceFile[];
         settings: AppSettings;
       }>('/api/workspace/state');
@@ -264,6 +357,9 @@ export default function App() {
       setCodeFiles(state.codeFiles || []);
       setCreativeProjects(state.creativeProjects || []);
       setAgentTasks(state.agentTasks || []);
+      setProjects(state.projects || []);
+      setVideoCollections(state.videoCollections || []);
+      setKnowledgeCollections(state.knowledgeCollections || []);
       setFiles(state.files || []);
       if (state.files?.[0]) {
         setDocIntelFileId((prev) => prev || state.files[0].id);
@@ -319,6 +415,9 @@ export default function App() {
           codeFiles,
           creativeProjects,
           agentTasks,
+          projects,
+          videoCollections,
+          knowledgeCollections,
           settings,
         }),
       }).catch(() => undefined);
@@ -335,6 +434,9 @@ export default function App() {
     codeFiles,
     creativeProjects,
     agentTasks,
+    projects,
+    videoCollections,
+    knowledgeCollections,
     settings,
     loadedFromServer,
   ]);
@@ -528,6 +630,10 @@ export default function App() {
               : [],
             temporaryMode: activeConversation?.isTemporary,
             attachedFileIds,
+            operatorName: account?.name || settings.operatorName?.trim() || '',
+            customOwnerInstructions: ownerStatus.ownerUnlocked
+              ? settings.customOwnerInstructions || ''
+              : '',
           }),
         });
 
@@ -656,6 +762,10 @@ export default function App() {
                                 fallbackFrom: parsed.fallbackFrom || metaFallback,
                                 latencyMs: parsed.latencyMs,
                                 sources: finalSources,
+                                followUps: Array.isArray(parsed.followUps)
+                                  ? parsed.followUps.map(String)
+                                  : undefined,
+                                tokenUsage: parsed.tokenUsage,
                               }
                             : m
                         ),
@@ -770,6 +880,49 @@ export default function App() {
     setActiveTab('chat');
   };
 
+  const handleRenameConversation = (id: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === id ? { ...c, title: trimmed, updatedAt: new Date().toISOString() } : c
+      )
+    );
+  };
+
+  const handleSetConversationFolder = (id: string, folder: string) => {
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? { ...c, folder: folder.trim() || undefined, updatedAt: new Date().toISOString() }
+          : c
+      )
+    );
+  };
+
+  const handleBranchConversation = (convId: string, messageId: string) => {
+    const source = conversations.find((c) => c.id === convId);
+    if (!source) return;
+    const msgIdx = source.messages.findIndex((m) => m.id === messageId);
+    const sliced = msgIdx >= 0 ? source.messages.slice(0, msgIdx + 1) : [...source.messages];
+    const now = new Date().toISOString();
+    const branched: Conversation = {
+      id: `conv_branch_${Date.now()}`,
+      title: `${source.title} (Branch)`,
+      createdAt: now,
+      updatedAt: now,
+      isPinned: false,
+      isTemporary: source.isTemporary,
+      folder: source.folder,
+      parentConversationId: convId,
+      branchedFromMessageId: messageId,
+      messages: sliced,
+    };
+    setConversations((prev) => [branched, ...prev]);
+    setActiveConvId(branched.id);
+    setActiveTab('chat');
+  };
+
   const handleQuickUploadFile = async (file: File) => {
     const base64Data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -791,8 +944,10 @@ export default function App() {
     setDocIntelFileId(res.file.id);
   };
 
-  // All Sidebar Modules
-  const navItems: Array<{ id: WorkspaceTab; label: string; icon: React.ReactNode }> = [
+  // All Sidebar Modules (Coding Studio, Admin Control & hidden/disabled modules protected/filtered cleanly)
+  const hiddenModulesSet = new Set(settings.hiddenModules || []);
+  const adminDisabledSet = new Set(adminConfig.disabledTabs || []);
+  const rawNavItems: Array<{ id: WorkspaceTab; label: string; icon: React.ReactNode }> = [
     { id: 'home', label: 'Home', icon: <Home className="h-4 w-4 shrink-0" /> },
     { id: 'chat', label: 'AI Chat', icon: <MessageSquare className="h-4 w-4 shrink-0" /> },
     { id: 'voice', label: 'Voice Assistant', icon: <Mic className="h-4 w-4 shrink-0" /> },
@@ -801,15 +956,30 @@ export default function App() {
     { id: 'youtube', label: 'YouTube Intelligence', icon: <Youtube className="h-4 w-4 shrink-0" /> },
     { id: 'files', label: 'File Manager', icon: <FolderOpen className="h-4 w-4 shrink-0" /> },
     { id: 'documents', label: 'Document Intelligence', icon: <FileText className="h-4 w-4 shrink-0" /> },
-    { id: 'coding', label: 'Coding Studio', icon: <Code2 className="h-4 w-4 shrink-0" /> },
+    { id: 'projects', label: 'STRANGE Workspace', icon: <FolderKanban className="h-4 w-4 shrink-0" /> },
+    ...(ownerStatus.ownerUnlocked
+      ? [{ id: 'coding' as WorkspaceTab, label: 'Coding Studio', icon: <Code2 className="h-4 w-4 shrink-0" /> }]
+      : []),
     { id: 'creative', label: 'Creative Studio', icon: <Palette className="h-4 w-4 shrink-0" /> },
     { id: 'data', label: 'Data Analysis', icon: <BarChart3 className="h-4 w-4 shrink-0" /> },
     { id: 'memory', label: 'Memory Center', icon: <Brain className="h-4 w-4 shrink-0" /> },
     { id: 'tasks', label: 'Tasks and Automation', icon: <Bot className="h-4 w-4 shrink-0" /> },
     { id: 'history', label: 'History', icon: <Clock className="h-4 w-4 shrink-0" /> },
+    { id: 'usage', label: 'Usage & Quotas', icon: <Activity className="h-4 w-4 shrink-0" /> },
+    ...(ownerStatus.ownerUnlocked
+      ? [{ id: 'admin' as WorkspaceTab, label: 'Admin Control', icon: <ShieldCheck className="h-4 w-4 shrink-0" /> }]
+      : []),
     { id: 'settings', label: 'Settings', icon: <Settings className="h-4 w-4 shrink-0" /> },
     { id: 'about', label: 'About STRANGE 11', icon: <Info className="h-4 w-4 shrink-0" /> },
   ];
+  const navItems = rawNavItems.filter(
+    (item) =>
+      item.id === 'home' ||
+      item.id === 'settings' ||
+      item.id === 'about' ||
+      item.id === 'admin' ||
+      (!hiddenModulesSet.has(item.id) && !adminDisabledSet.has(item.id))
+  );
 
   const activeModelObj = models.find((m) => m.id === settings.selectedModelId);
 
@@ -877,19 +1047,28 @@ export default function App() {
         />
       )}
 
-      <div className="flex h-screen w-screen overflow-hidden bg-[#F8FAFC] dark:bg-[#05070C] text-slate-900 dark:text-slate-100">
-        {/* Desktop Collapsible 15-Item Sidebar */}
+      <div className="relative flex h-screen w-screen overflow-hidden bg-[#F6F8FC] dark:bg-[#03060E] text-slate-900 dark:text-slate-100">
+        <NeuralBackdrop
+          coreState={coreState}
+          accentColor={settings.accentColor}
+          amplitude={voice.liveAmplitude}
+          theme={settings.theme}
+          reducedMotion={settings.reducedMotion}
+          animationsEnabled={settings.animationsEnabled}
+        />
+
+        {/* Desktop Collapsible Sidebar */}
         <aside
-          className={`hidden lg:flex shrink-0 flex-col justify-between border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#070B13] transition-all duration-200 ${
+          className={`relative z-10 hidden lg:flex shrink-0 flex-col justify-between border-r border-slate-200/80 dark:border-slate-800/70 bg-white/85 dark:bg-[#060A13]/90 backdrop-blur-xl transition-all duration-200 ${
             sidebarCollapsed ? 'w-16' : 'w-60'
           }`}
         >
           <div className="flex flex-col min-h-0 flex-1">
-            <div className="flex items-center justify-between px-3.5 py-4 border-b border-slate-200 dark:border-slate-800/80">
+            <div className="flex items-center justify-between px-3.5 py-4 border-b border-slate-200/80 dark:border-slate-800/70">
               {!sidebarCollapsed && (
                 <div className="min-w-0">
                   <h1 className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white truncate">
-                    STRANGE 11
+                    {settings.assistantTitle?.trim() || 'STRANGE 11'}
                   </h1>
                   <p className="text-[10px] tracking-[0.16em] text-cyan-500 uppercase truncate">
                     STRANGE CREATION
@@ -912,22 +1091,34 @@ export default function App() {
             </div>
 
             <nav className="flex-1 overflow-y-auto p-2 space-y-0.5">
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={item.label}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                    activeTab === item.id
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900'
-                  } ${sidebarCollapsed ? 'justify-center' : ''}`}
-                >
-                  {item.icon}
-                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              ))}
+              {navItems.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.label}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`relative flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-900/70'
+                    } ${sidebarCollapsed ? 'justify-center' : ''}`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId={disableMotion ? undefined : 'sidebarActivePill'}
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_4px_16px_rgba(37,99,235,0.35)]"
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-3 min-w-0">
+                      {item.icon}
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                  </button>
+                );
+              })}
             </nav>
           </div>
 
@@ -1001,9 +1192,9 @@ export default function App() {
         </AnimatePresence>
 
         {/* Main Content Viewport */}
-        <div className="flex flex-1 flex-col min-w-0">
+        <div className="relative z-10 flex flex-1 flex-col min-w-0">
           {/* Top Bar */}
-          <header className="flex items-center justify-between gap-6 border-b border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-[#060911]/90 px-5 py-2.5 backdrop-blur-md">
+          <header className="flex items-center justify-between gap-6 border-b border-slate-200/80 dark:border-slate-800/70 bg-white/80 dark:bg-[#050811]/85 px-5 py-2.5 backdrop-blur-xl">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -1050,6 +1241,14 @@ export default function App() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setCustomizeOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1220] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/50 hover:text-cyan-400 transition-colors whitespace-nowrap"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Customize</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setVoiceOverlayOpen(true);
                   void voice.startLiveSession();
@@ -1061,6 +1260,12 @@ export default function App() {
               </button>
             </div>
           </header>
+
+          {adminConfig.maintenanceBanner.trim() && (
+            <div className="border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-300 flex items-center justify-between gap-3">
+              <span>{adminConfig.maintenanceBanner}</span>
+            </div>
+          )}
 
           {/* View Switcher */}
           <main className="flex-1 min-h-0 overflow-hidden">
@@ -1087,6 +1292,7 @@ export default function App() {
                 agentTasks={agentTasks}
                 attachedFileIds={attachedFileIds}
                 dictating={voice.dictating}
+                ownerUnlocked={ownerStatus.ownerUnlocked}
                 onSendMessage={handleSendMessage}
                 onQuickUploadFile={handleQuickUploadFile}
                 onToggleAttachment={(fid) =>
@@ -1099,6 +1305,7 @@ export default function App() {
                   setVoiceOverlayOpen(true);
                   void voice.startLiveSession();
                 }}
+                onOpenCustomize={() => setCustomizeOpen(true)}
                 onNavigate={setActiveTab}
                 onOpenConversation={(id) => {
                   setActiveConvId(id);
@@ -1132,6 +1339,9 @@ export default function App() {
                   setConversations((prev) => prev.filter((c) => c.id !== id));
                   if (activeConvId === id) setActiveConvId(null);
                 }}
+                onRenameConversation={handleRenameConversation}
+                onSetConversationFolder={handleSetConversationFolder}
+                onBranchConversation={handleBranchConversation}
                 onSendMessage={handleSendMessage}
                 onEditAndResend={handleEditAndResend}
                 onRegenerateLast={handleRegenerateLast}
@@ -1278,7 +1488,11 @@ export default function App() {
             )}
 
             {activeTab === 'youtube' && (
-              <YouTubeView onSaveNote={(note) => setNotes((prev) => [note, ...prev])} />
+              <YouTubeView
+                onSaveNote={(note) => setNotes((prev) => [note, ...prev])}
+                videoCollections={videoCollections}
+                onVideoCollectionsChange={setVideoCollections}
+              />
             )}
 
             {activeTab === 'files' && (
@@ -1307,7 +1521,11 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'coding' && (
+            {activeTab === 'projects' && (
+              <ProjectWorkspaceView projects={projects} onProjectsChange={setProjects} />
+            )}
+
+            {activeTab === 'coding' && ownerStatus.ownerUnlocked && (
               <CodingStudioView
                 codeFiles={codeFiles}
                 onCodeFilesChange={setCodeFiles}
@@ -1339,8 +1557,11 @@ export default function App() {
             {activeTab === 'memory' && (
               <MemoryView
                 memories={memories}
+                files={files}
+                knowledgeCollections={knowledgeCollections}
                 memoryEnabled={settings.memoryEnabled}
                 onMemoriesChange={setMemories}
+                onKnowledgeCollectionsChange={setKnowledgeCollections}
                 onToggleMemoryEnabled={(enabled) =>
                   setSettings((prev) => ({ ...prev, memoryEnabled: enabled }))
                 }
@@ -1376,16 +1597,27 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'usage' && <UsageView />}
+
+            {activeTab === 'admin' && ownerStatus.ownerUnlocked && (
+              <AdminControlView onAdminConfigUpdated={setAdminConfig} />
+            )}
+
             {activeTab === 'settings' && (
               <SettingsView
                 settings={settings}
                 models={models}
                 modelStats={modelStats}
                 account={account}
+                ownerStatus={ownerStatus}
                 onSettingsChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
                 onAccountChange={setAccount}
                 onRefreshWorkspace={refreshWorkspace}
                 onRefreshModels={refreshModels}
+                onOpenCustomize={() => setCustomizeOpen(true)}
+                onClaimOwnerPasscode={handleClaimOwnerPasscode}
+                onUnlockOwner={handleUnlockOwner}
+                onLockOwner={handleLockOwner}
               />
             )}
 
@@ -1394,6 +1626,19 @@ export default function App() {
             </AnimatePresence>
           </main>
         </div>
+
+        <CustomizeDrawer
+          open={customizeOpen}
+          settings={settings}
+          ownerStatus={ownerStatus}
+          reducedMotion={settings.reducedMotion}
+          animationsEnabled={settings.animationsEnabled}
+          onClose={() => setCustomizeOpen(false)}
+          onSettingsChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+          onClaimOwnerPasscode={handleClaimOwnerPasscode}
+          onUnlockOwner={handleUnlockOwner}
+          onLockOwner={handleLockOwner}
+        />
 
         {/* Quick Live Voice Overlay */}
         <VoiceOverlay

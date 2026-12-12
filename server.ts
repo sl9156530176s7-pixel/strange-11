@@ -16,13 +16,18 @@ import { ai, hasGeminiKey, liveAi, ttsAi } from './server/ai/geminiClient.ts';
 import {
   buildSystemInstruction,
   callExternalProviderText,
+  compareModels,
   getModelPerformanceStats,
   getModelRegistry,
+  getRecentServerErrors,
   getServiceCapabilities,
+  getUsageSummary,
   recordModelMetric,
+  recordServerError,
   resolveRouting,
 } from './server/ai/providers.ts';
 import {
+  appendAuditLog,
   changeUserPassword,
   createGuestSessionToken,
   createUserBackup,
@@ -30,8 +35,11 @@ import {
   deleteUserBinaryFile,
   getUserSecurityInfo,
   getUserStorageBytes,
+  getWorkspaceAggregateStats,
   listUserBackups,
   loginUser,
+  readAdminConfig,
+  readAuditLogs,
   readUserBinaryFile,
   readUserData,
   registerUser,
@@ -41,8 +49,16 @@ import {
   saveUserBinaryFile,
   updateUserProfile,
   verifySessionToken,
+  writeAdminConfig,
   writeUserData,
 } from './server/storage/workspaceStore.ts';
+import {
+  claimOwnerPasscode,
+  createOwnerSessionToken,
+  getOwnerStatus,
+  verifyOwnerPasscode,
+  verifyOwnerToken,
+} from './server/storage/ownerVault.ts';
 import {
   applyPronunciationNormalization,
   buildSpeechStyleDirective,
@@ -60,13 +76,19 @@ import {
   isValidImageResolution,
   isValidImageStyle,
 } from './server/ai/imageStudio.ts';
-import { buildSpreadsheetBuffer, parseUploadedFile } from './server/tools/fileProcessor.ts';
+import {
+  buildDocxBuffer,
+  buildPdfBuffer,
+  buildSpreadsheetBuffer,
+  parseUploadedFile,
+} from './server/tools/fileProcessor.ts';
 import {
   analyzeYouTubeVideo,
   compareYouTubeVideos,
   runInternetResearch,
   searchYouTubeVideos,
 } from './server/tools/researchAndYoutube.ts';
+import { retrieveRelevantKnowledge } from './server/tools/retrieval.ts';
 import type {
   AIMode,
   ChatMessage,
@@ -81,6 +103,7 @@ import type {
   VoiceStyleId,
   WorkspaceFile,
   WorkspaceSnapshot,
+  WorkspaceTab,
 } from './src/types/strange.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -109,10 +132,15 @@ interface AuthedRequest extends Request {
   userId: string;
   sessionId: string;
   account: UserAccount | null;
+  isOwner: boolean;
 }
 
 function resolveUserContext(req: Request, _res: Response, next: NextFunction): void {
   const r = req as unknown as AuthedRequest;
+  const ownerHeader = req.headers['x-owner-token'];
+  const ownerToken = Array.isArray(ownerHeader) ? ownerHeader[0] : ownerHeader;
+  r.isOwner = verifyOwnerToken(ownerToken);
+
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
@@ -154,6 +182,36 @@ function requireSessionAuth(req: Request, res: Response, next: NextFunction): vo
   const r = req as unknown as AuthedRequest;
   if (!r.account) {
     res.status(401).json({ error: 'Authenticated workspace session required.' });
+    return;
+  }
+  next();
+}
+
+function requireOwnerAuth(req: Request, res: Response, next: NextFunction): void {
+  const r = req as unknown as AuthedRequest;
+  if (!r.isOwner) {
+    res.status(403).json({
+      error: 'Owner access required. Unlock Owner Mode with your secret passcode to access source and core tools.',
+    });
+    return;
+  }
+  next();
+}
+
+const ownerAttemptBuckets = new Map<string, { count: number; resetAt: number }>();
+function ownerAuthRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const key = req.ip || 'unknown';
+  const now = Date.now();
+  const bucket = ownerAttemptBuckets.get(key);
+  if (!bucket || bucket.resetAt < now) {
+    ownerAttemptBuckets.set(key, { count: 1, resetAt: now + 5 * 60_000 });
+    return next();
+  }
+  bucket.count += 1;
+  if (bucket.count > 12) {
+    res.status(429).json({
+      error: 'Too many Owner passcode attempts. Please wait a few minutes and try again.',
+    });
     return;
   }
   next();
@@ -218,14 +276,143 @@ app.get('/api/capabilities', (req, res) => {
     capabilities: getServiceCapabilities(),
     storageBytes: getUserStorageBytes(r.userId),
     uptimeSec: Math.round(process.uptime()),
+    adminConfig: readAdminConfig(),
+    version: '3.0.0',
   });
 });
 
-app.get('/api/models', (_req, res) => {
+app.get('/api/models', (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  const registry = getModelRegistry();
   res.json({
-    models: getModelRegistry(),
-    stats: getModelPerformanceStats(),
+    models: r.isOwner
+      ? registry
+      : registry.map((m) => ({
+          ...m,
+          requiresEnvKey: m.connected ? 'Configured' : 'Protected',
+        })),
+    stats: r.isOwner ? getModelPerformanceStats() : [],
   });
+});
+
+app.get('/api/usage/summary', (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  res.json(getUsageSummary(getUserStorageBytes(r.userId)));
+});
+
+// Owner Secret Passcode & Core Access Routes
+app.get('/api/owner/status', (req, res) => {
+  const r = req as unknown as AuthedRequest;
+  res.json({
+    ...getOwnerStatus(),
+    ownerUnlocked: r.isOwner,
+  });
+});
+
+app.post('/api/owner/setup', ownerAuthRateLimit, (req, res) => {
+  try {
+    const { passcode } = (req.body || {}) as { passcode?: string };
+    claimOwnerPasscode(typeof passcode === 'string' ? passcode : '');
+    const ownerToken = createOwnerSessionToken();
+    appendAuditLog({
+      action: 'owner.setup',
+      actor: 'owner',
+      detail: 'Owner secret passcode claimed on server.',
+    });
+    res.json({
+      ok: true,
+      ownerToken,
+      ...getOwnerStatus(),
+      ownerUnlocked: true,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to set up owner passcode.';
+    const status = message.includes('already') ? 403 : 400;
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/owner/unlock', ownerAuthRateLimit, (req, res) => {
+  const { passcode } = (req.body || {}) as { passcode?: string };
+  const status = getOwnerStatus();
+  if (status.setupRequired) {
+    return res.status(409).json({
+      error: 'Owner passcode has not been claimed yet. Complete first-run Owner setup first.',
+    });
+  }
+  if (!verifyOwnerPasscode(typeof passcode === 'string' ? passcode : '')) {
+    appendAuditLog({
+      action: 'owner.unlock_failed',
+      actor: 'system',
+      detail: `Rejected Owner unlock attempt from ${req.ip || 'unknown'}`,
+    });
+    return res.status(401).json({ error: 'Invalid Owner secret passcode.' });
+  }
+  const ownerToken = createOwnerSessionToken();
+  appendAuditLog({
+    action: 'owner.unlock',
+    actor: 'owner',
+    detail: 'Owner Mode unlocked via passcode verification.',
+  });
+  res.json({
+    ok: true,
+    ownerToken,
+    ...status,
+    ownerUnlocked: true,
+  });
+});
+
+app.post('/api/owner/lock', (_req, res) => {
+  appendAuditLog({
+    action: 'owner.lock',
+    actor: 'owner',
+    detail: 'Owner Mode session locked by user.',
+  });
+  res.json({ ok: true, ownerUnlocked: false });
+});
+
+// Owner-Only Admin Control Center Routes
+app.get('/api/admin/overview', requireOwnerAuth, (_req, res) => {
+  res.json({
+    version: '3.0.0',
+    product: 'STRANGE 11 V3',
+    creator: 'Soham Lokhande',
+    company: 'STRANGE CREATION',
+    health: {
+      ok: true,
+      uptimeSec: Math.round(process.uptime()),
+      memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      nodeVersion: process.version,
+      timestamp: new Date().toISOString(),
+    },
+    capabilities: getServiceCapabilities(),
+    models: getModelRegistry(),
+    modelStats: getModelPerformanceStats(),
+    usage: getUsageSummary(),
+    workspaceTotals: getWorkspaceAggregateStats(),
+    recentErrors: getRecentServerErrors(),
+    auditLogs: readAuditLogs(),
+    adminConfig: readAdminConfig(),
+  });
+});
+
+app.patch('/api/admin/config', requireOwnerAuth, (req, res) => {
+  const body = (req.body || {}) as {
+    maintenanceBanner?: string;
+    disabledTabs?: WorkspaceTab[];
+  };
+  const current = readAdminConfig();
+  const next = writeAdminConfig({
+    maintenanceBanner:
+      body.maintenanceBanner !== undefined ? body.maintenanceBanner : current.maintenanceBanner,
+    disabledTabs: Array.isArray(body.disabledTabs) ? body.disabledTabs : current.disabledTabs,
+  });
+  appendAuditLog({
+    action: 'admin.config_updated',
+    actor: 'owner',
+    detail: `Maintenance banner ${next.maintenanceBanner ? 'set' : 'cleared'}; disabled tabs: ${next.disabledTabs.join(', ') || 'none'}`,
+  });
+  res.json({ adminConfig: next });
 });
 
 // Authentication & Account Security Routes
@@ -309,6 +496,11 @@ app.delete('/api/auth/account', requireRegisteredAuth, (req, res) => {
   const r = req as unknown as AuthedRequest;
   try {
     deleteUserAccount(r.userId);
+    appendAuditLog({
+      action: 'auth.account_deleted',
+      actor: 'user',
+      detail: 'User permanently deleted account and isolated data.',
+    });
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Delete failed' });
@@ -347,6 +539,13 @@ app.put('/api/workspace/state', (req, res) => {
         ? incoming.creativeProjects
         : current.creativeProjects,
       agentTasks: Array.isArray(incoming.agentTasks) ? incoming.agentTasks : current.agentTasks,
+      projects: Array.isArray(incoming.projects) ? incoming.projects : current.projects,
+      videoCollections: Array.isArray(incoming.videoCollections)
+        ? incoming.videoCollections
+        : current.videoCollections,
+      knowledgeCollections: Array.isArray(incoming.knowledgeCollections)
+        ? incoming.knowledgeCollections
+        : current.knowledgeCollections,
       settings: incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
     });
     res.json({ ok: true });
@@ -382,7 +581,7 @@ app.post('/api/workspace/restore', (req, res) => {
   }
 });
 
-app.get('/api/workspace/export', (req, res) => {
+app.get('/api/workspace/export', requireOwnerAuth, (req, res) => {
   const r = req as unknown as AuthedRequest;
   const data = readUserData(r.userId);
   res.setHeader('Content-Disposition', 'attachment; filename="strange11-workspace-export.json"');
@@ -487,6 +686,8 @@ app.post('/api/ai/chat/stream', async (req, res) => {
     memories?: Array<{ category: string; content: string }>;
     temporaryMode?: boolean;
     attachedFileIds?: string[];
+    operatorName?: string;
+    customOwnerInstructions?: string;
   };
 
   const incomingMessages = Array.isArray(body.messages) ? body.messages : [];
@@ -526,6 +727,12 @@ app.post('/api/ai/chat/stream', async (req, res) => {
     mode: routing.effectiveMode,
     memories: body.memories || [],
     temporaryMode: Boolean(body.temporaryMode),
+    operatorName: typeof body.operatorName === 'string' ? body.operatorName : undefined,
+    ownerUnlocked: r.isOwner,
+    customOwnerInstructions:
+      r.isOwner && typeof body.customOwnerInstructions === 'string'
+        ? body.customOwnerInstructions
+        : undefined,
   });
 
   try {
@@ -555,7 +762,27 @@ app.post('/api/ai/chat/stream', async (req, res) => {
       }
     }
 
-    // Check if an external configured provider (OpenAI / Anthropic / OpenRouter) was explicitly chosen
+    // Inject selective retrieval-based context from workspace files/memories/projects
+    if (userData.files.length > 0 || (userData.projects?.length || 0) > 0) {
+      const retrieved = retrieveRelevantKnowledge({
+        query: lastUserMsg.content,
+        files: userData.files,
+        memories: body.temporaryMode ? [] : userData.memories,
+        projects: userData.projects,
+        fileIdsFilter:
+          body.attachedFileIds && body.attachedFileIds.length > 0 ? body.attachedFileIds : undefined,
+        limit: 4,
+      });
+      if (retrieved.length > 0 && (body.attachedFileIds?.length || 0) === 0) {
+        attachmentParts.push({
+          text: `\n[Relevant Workspace Knowledge Snippets]\n${retrieved
+            .map((h) => `- (${h.sourceType}: ${h.title}${h.sectionHint ? ` · ${h.sectionHint}` : ''}): ${h.excerpt}`)
+            .join('\n')}\n`,
+        });
+      }
+    }
+
+    // Check if an external or local configured provider (OpenAI / Anthropic / OpenRouter / Local) was explicitly chosen
     const chosenDescriptor = getModelRegistry().find((m) => m.id === body.selectedModelId);
     if (
       chosenDescriptor &&
@@ -564,7 +791,7 @@ app.post('/api/ai/chat/stream', async (req, res) => {
       attachmentParts.length === 0
     ) {
       try {
-        const extText = await callExternalProviderText({
+        const extRes = await callExternalProviderText({
           provider: chosenDescriptor.provider,
           systemInstruction,
           messages: incomingMessages
@@ -576,14 +803,28 @@ app.post('/api/ai/chat/stream', async (req, res) => {
             })),
         });
         const latencyMs = Math.round(performance.now() - startMs);
-        recordModelMetric(chosenDescriptor.id, latencyMs, 'success');
-        sendEvent('chunk', { text: extText });
-        sendEvent('done', { latencyMs, modelId: chosenDescriptor.id, sources: [] });
+        const pTok = extRes.promptTokens ?? Math.ceil(lastUserMsg.content.length / 4);
+        const cTok = extRes.completionTokens ?? Math.ceil(extRes.text.length / 4);
+        recordModelMetric(chosenDescriptor.id, latencyMs, 'success', undefined, {
+          endpoint: '/api/ai/chat/stream',
+          promptTokens: pTok,
+          completionTokens: cTok,
+          tokensEstimated: extRes.promptTokens === undefined,
+        });
+        sendEvent('chunk', { text: extRes.text });
+        sendEvent('done', {
+          latencyMs,
+          modelId: chosenDescriptor.id,
+          sources: [],
+          tokenUsage: { promptTokens: pTok, completionTokens: cTok, totalTokens: pTok + cTok },
+        });
         res.end();
         return;
       } catch (extErr) {
         const errMsg = extErr instanceof Error ? extErr.message : 'External provider error';
-        recordModelMetric(chosenDescriptor.id, performance.now() - startMs, 'fallback', errMsg);
+        recordModelMetric(chosenDescriptor.id, performance.now() - startMs, 'fallback', errMsg, {
+          endpoint: '/api/ai/chat/stream',
+        });
         sendEvent('meta', {
           modelId: routing.targetModelId,
           mode: routing.effectiveMode,
@@ -653,10 +894,22 @@ app.post('/api/ai/chat/stream', async (req, res) => {
       const sourcesMap = new Map<string, { title: string; uri: string }>();
       const pendingCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }> =
         [];
+      let streamedChars = 0;
+      let fullReplyText = '';
+      let promptTokens = 0;
+      let completionTokens = 0;
 
       for await (const chunk of stream) {
         if (chunk.text) {
+          streamedChars += chunk.text.length;
+          fullReplyText += chunk.text;
           sendEvent('chunk', { text: chunk.text });
+        }
+        if (chunk.usageMetadata) {
+          if (chunk.usageMetadata.promptTokenCount) promptTokens = chunk.usageMetadata.promptTokenCount;
+          if (chunk.usageMetadata.candidatesTokenCount) {
+            completionTokens = chunk.usageMetadata.candidatesTokenCount;
+          }
         }
         if (chunk.functionCalls && chunk.functionCalls.length > 0) {
           pendingCalls.push(...chunk.functionCalls);
@@ -712,30 +965,92 @@ app.post('/api/ai/chat/stream', async (req, res) => {
           config: { systemInstruction },
         });
         for await (const chunk of followUp) {
-          if (chunk.text) sendEvent('chunk', { text: chunk.text });
+          if (chunk.text) {
+            streamedChars += chunk.text.length;
+            fullReplyText += chunk.text;
+            sendEvent('chunk', { text: chunk.text });
+          }
+          if (chunk.usageMetadata) {
+            if (chunk.usageMetadata.candidatesTokenCount) {
+              completionTokens += chunk.usageMetadata.candidatesTokenCount;
+            }
+          }
         }
       }
 
-      return Array.from(sourcesMap.values());
+      const estimated = promptTokens === 0 && completionTokens === 0;
+      const finalPromptTok = promptTokens || Math.ceil(lastUserMsg.content.length / 4);
+      const finalCompTok = completionTokens || Math.ceil(streamedChars / 4);
+
+      // Generate 2-3 context-aware follow-up suggestions non-destructively
+      let followUps: string[] = [];
+      if (fullReplyText.trim().length > 24 && !body.temporaryMode) {
+        try {
+          const sugResp = await ai.models.generateContent({
+            model: 'gemini-3.5-flash-lite',
+            contents: `Given the user query "${lastUserMsg.content.slice(0, 260)}" and assistant response summary "${fullReplyText.slice(0, 420)}", suggest 3 concise, relevant follow-up questions the user might ask next. Return JSON array of 3 short strings.`,
+            config: {
+              abortSignal: AbortSignal.timeout(4000),
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+          });
+          const parsedSug = JSON.parse((sugResp.text || '[]').trim());
+          if (Array.isArray(parsedSug)) {
+            followUps = parsedSug.map((s) => String(s).trim()).filter(Boolean).slice(0, 3);
+          }
+        } catch {
+          // Follow-up suggestions are optional enhancement
+        }
+      }
+
+      return {
+        sources: Array.from(sourcesMap.values()),
+        promptTokens: finalPromptTok,
+        completionTokens: finalCompTok,
+        tokensEstimated: estimated,
+        followUps,
+      };
     };
 
-    let sources: Array<{ title: string; uri: string }> = [];
     let finalModel = routing.targetModelId;
     let fallbackFrom = routing.fallbackFrom;
 
     try {
-      sources = await runStreamWithModel(routing.targetModelId);
+      const streamResult = await runStreamWithModel(routing.targetModelId);
       const latencyMs = Math.round(performance.now() - startMs);
-      recordModelMetric(routing.targetModelId, latencyMs, fallbackFrom ? 'fallback' : 'success');
+      recordModelMetric(
+        routing.targetModelId,
+        latencyMs,
+        fallbackFrom ? 'fallback' : 'success',
+        undefined,
+        {
+          endpoint: '/api/ai/chat/stream',
+          promptTokens: streamResult.promptTokens,
+          completionTokens: streamResult.completionTokens,
+          tokensEstimated: streamResult.tokensEstimated,
+        }
+      );
       sendEvent('done', {
         latencyMs,
         modelId: finalModel,
-        sources,
+        sources: streamResult.sources,
         fallbackFrom,
+        followUps: streamResult.followUps,
+        tokenUsage: {
+          promptTokens: streamResult.promptTokens,
+          completionTokens: streamResult.completionTokens,
+          totalTokens: streamResult.promptTokens + streamResult.completionTokens,
+        },
       });
     } catch (primaryErr) {
       const errMsg = primaryErr instanceof Error ? primaryErr.message : 'Primary model failure';
-      recordModelMetric(routing.targetModelId, performance.now() - startMs, 'error', errMsg);
+      recordModelMetric(routing.targetModelId, performance.now() - startMs, 'error', errMsg, {
+        endpoint: '/api/ai/chat/stream',
+      });
 
       const fallbackModel =
         routing.targetModelId === 'gemini-3.5-flash-lite'
@@ -756,24 +1071,98 @@ app.post('/api/ai/chat/stream', async (req, res) => {
         contents: historyTurns,
         config: { systemInstruction },
       });
+      let retryChars = 0;
       for await (const chunk of retryStream) {
-        if (chunk.text) sendEvent('chunk', { text: chunk.text });
+        if (chunk.text) {
+          retryChars += chunk.text.length;
+          sendEvent('chunk', { text: chunk.text });
+        }
       }
       const latencyMs = Math.round(performance.now() - startMs);
-      recordModelMetric(fallbackModel, latencyMs, 'fallback', errMsg);
+      const pTok = Math.ceil(lastUserMsg.content.length / 4);
+      const cTok = Math.ceil(retryChars / 4);
+      recordModelMetric(fallbackModel, latencyMs, 'fallback', errMsg, {
+        endpoint: '/api/ai/chat/stream',
+        promptTokens: pTok,
+        completionTokens: cTok,
+        tokensEstimated: true,
+      });
       sendEvent('done', {
         latencyMs,
         modelId: finalModel,
         sources: [],
         fallbackFrom,
+        tokenUsage: { promptTokens: pTok, completionTokens: cTok, totalTokens: pTok + cTok },
       });
     }
 
     res.end();
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Streaming failed';
+    recordServerError('chat_stream', message);
     sendEvent('error', { error: message });
     res.end();
+  }
+});
+
+// Multi-Model Side-by-Side Comparison Endpoint
+app.post('/api/ai/compare', async (req, res) => {
+  const r = req as AuthedRequest;
+  try {
+    const { prompt, modelIds, personality, language } = req.body as {
+      prompt?: string;
+      modelIds?: string[];
+      personality?: PersonalityId;
+      language?: LanguageCode;
+    };
+    if (!prompt || !prompt.trim()) {
+      return res.status(400).json({ error: 'Comparison prompt is required.' });
+    }
+    if (!Array.isArray(modelIds) || modelIds.length < 2) {
+      return res.status(400).json({ error: 'Select at least 2 models to compare.' });
+    }
+    const systemInstruction = buildSystemInstruction({
+      personality: personality || 'professional',
+      language: language || 'en',
+      mode: 'deep_think',
+      memories: [],
+      ownerUnlocked: r.isOwner,
+    });
+    const results = await compareModels({
+      prompt: prompt.trim().slice(0, 6000),
+      modelIds,
+      systemInstruction,
+    });
+    res.json({ results });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Model comparison failed' });
+  }
+});
+
+// Retrieval-Based Knowledge Search Endpoint (files + memories + projects)
+app.post('/api/knowledge/search', (req, res) => {
+  const r = req as AuthedRequest;
+  try {
+    const { query, fileIdsFilter, limit } = req.body as {
+      query?: string;
+      fileIdsFilter?: string[];
+      limit?: number;
+    };
+    if (!query || !query.trim()) {
+      return res.status(400).json({ error: 'Search query is required.' });
+    }
+    const data = readUserData(r.userId);
+    const hits = retrieveRelevantKnowledge({
+      query: query.trim(),
+      files: data.files,
+      memories: data.memories,
+      projects: data.projects,
+      fileIdsFilter,
+      limit,
+    });
+    res.json({ hits });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Knowledge search failed' });
   }
 });
 
@@ -917,13 +1306,19 @@ app.post('/api/ai/tts', requireVoiceAuth, voiceRateLimit, async (req, res) => {
       recordVoiceMetric({ voiceId: selectedVoice, outcome: 'cancelled', latencyMs });
       return;
     }
-    const msg = timedOut
+    const rawMsg = timedOut
       ? 'Gemini TTS timed out after 30s. Try again or switch to Browser Speech Synthesis fallback.'
       : err instanceof Error
         ? err.message
         : 'Gemini TTS generation failed';
+    const isQuotaExceeded = /429|RESOURCE_EXHAUSTED|quota/i.test(rawMsg);
+    const msg = isQuotaExceeded
+      ? 'Gemini TTS quota limit reached for now. Switch to Browser Speech Synthesis fallback or try again later.'
+      : rawMsg;
     recordVoiceMetric({ voiceId: selectedVoice, outcome: 'error', latencyMs, errorMsg: msg });
-    res.status(timedOut ? 504 : 500).json({ error: msg, usage: getVoiceCatalog().usage });
+    res
+      .status(timedOut ? 504 : isQuotaExceeded ? 429 : 500)
+      .json({ error: msg, usage: getVoiceCatalog().usage });
   }
 });
 
@@ -1233,14 +1628,14 @@ app.post('/api/research/youtube/compare', async (req, res) => {
   }
 });
 
-// Smart Assistant Utility AI Endpoints (Translator, Dictionary, Study, Email, Document/Deck)
+// Smart Assistant Utility AI Endpoints (Translator, Dictionary, Study, Quiz, Summarizer, Email, Document/Deck)
 app.post('/api/ai/tool-run', async (req, res) => {
   if (!hasGeminiKey()) {
     return res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
   }
   try {
     const { tool, payload } = req.body as {
-      tool: 'translate' | 'dictionary' | 'study' | 'email' | 'document' | 'presentation';
+      tool: 'translate' | 'dictionary' | 'study' | 'quiz' | 'summarize' | 'email' | 'document' | 'presentation';
       payload: Record<string, string>;
     };
     let prompt = '';
@@ -1250,6 +1645,10 @@ app.post('/api/ai/tool-run', async (req, res) => {
       prompt = `Provide a crisp, authoritative dictionary entry for "${payload.term || ''}" (language context: ${payload.language || 'English'}): pronunciation, part of speech, clear definitions, example sentences, synonyms, antonyms, and brief etymology.`;
     } else if (tool === 'study') {
       prompt = `Act as an expert personal tutor. Topic: "${payload.topic || ''}". Level: ${payload.level || 'Intermediate'}. Language: ${payload.language || 'English'}. Provide: 1) Intuitive core explanation, 2) Key mental models, 3) Worked example, 4) 4 active-recall quiz questions with hidden/spoiler answer key at the bottom.`;
+    } else if (tool === 'quiz') {
+      prompt = `Create a structured ${payload.count || '6'}-question practice quiz on "${payload.topic || ''}" (${payload.difficulty || 'Mixed'} difficulty, language: ${payload.language || 'English'}). Include multiple-choice & short-answer questions, followed by a clearly separated **Answer Key & Brief Explanations** section at the end.`;
+    } else if (tool === 'summarize') {
+      prompt = `Summarize the following source material cleanly (${payload.style || 'Executive Bullets'} style, language: ${payload.language || 'English'}). Extract key facts, action items, and numbers without inventing details.\n\nContent:\n${(payload.text || '').slice(0, 45000)}`;
     } else if (tool === 'email') {
       prompt = `Draft a polished ${payload.tone || 'Executive'} email.\nRecipient: ${payload.recipient || 'Colleague'}\nPurpose: ${payload.purpose || ''}\nKey points: ${payload.points || ''}\nLanguage: ${payload.language || 'English'}\nProvide a clear Subject line and ready-to-send body.`;
     } else if (tool === 'document') {
@@ -1265,7 +1664,14 @@ app.post('/api/ai/tool-run', async (req, res) => {
       model: 'gemini-4-hydrogen',
       contents: prompt,
     });
-    recordModelMetric('gemini-4-hydrogen', performance.now() - startMs, 'success');
+    const pTok = response.usageMetadata?.promptTokenCount ?? Math.ceil(prompt.length / 4);
+    const cTok = response.usageMetadata?.candidatesTokenCount ?? Math.ceil((response.text || '').length / 4);
+    recordModelMetric('gemini-4-hydrogen', performance.now() - startMs, 'success', undefined, {
+      endpoint: '/api/ai/tool-run',
+      promptTokens: pTok,
+      completionTokens: cTok,
+      tokensEstimated: !response.usageMetadata?.totalTokenCount,
+    });
     res.json({ output: response.text || '' });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Tool execution failed' });
@@ -1631,16 +2037,33 @@ app.post('/api/files/compare', async (req, res) => {
   }
 });
 
-app.post('/api/files/generate-report', (req, res) => {
+app.post('/api/files/generate-report', async (req, res) => {
   try {
     const { title, format, rows, content } = req.body as {
       title?: string;
-      format?: 'xlsx' | 'csv' | 'md' | 'txt' | 'html';
+      format?: 'xlsx' | 'csv' | 'md' | 'txt' | 'html' | 'pdf' | 'docx';
       rows?: string[][];
       content?: string;
     };
     const safeTitle = (title || 'strange11-report').replace(/[^a-zA-Z0-9_-]/g, '_');
     const fmt = format || 'md';
+
+    if (fmt === 'pdf') {
+      const pdfBuf = buildPdfBuffer(title || 'STRANGE 11 V3 Report', content || '');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.pdf"`);
+      return res.send(pdfBuf);
+    }
+
+    if (fmt === 'docx') {
+      const docxBuf = await buildDocxBuffer(title || 'STRANGE 11 V3 Report', content || '');
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.docx"`);
+      return res.send(docxBuf);
+    }
 
     if ((fmt === 'xlsx' || fmt === 'csv') && Array.isArray(rows) && rows.length > 0) {
       const buf = buildSpreadsheetBuffer(rows, fmt);
@@ -1677,19 +2100,29 @@ app.post('/api/files/generate-report', (req, res) => {
   }
 });
 
-// Developer Studio AI Assistance
-app.post('/api/coding/assist', async (req, res) => {
+// Developer Studio AI Assistance (Owner Protected)
+app.post('/api/coding/assist', requireOwnerAuth, async (req, res) => {
   if (!hasGeminiKey()) {
     return res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
   }
   try {
-    const { action, language, code, prompt, errorText, filePath } = req.body as {
-      action: 'generate' | 'debug' | 'explain_error' | 'review' | 'explain' | 'docs';
+    const { action, language, code, prompt, errorText, filePath, allFilesSummary } = req.body as {
+      action:
+        | 'generate'
+        | 'debug'
+        | 'explain_error'
+        | 'review'
+        | 'explain'
+        | 'docs'
+        | 'refactor'
+        | 'tests'
+        | 'project_analyze';
       language: string;
       code: string;
       prompt?: string;
       errorText?: string;
       filePath?: string;
+      allFilesSummary?: string;
     };
 
     const actionPrompts: Record<typeof action, string> = {
@@ -1699,6 +2132,9 @@ app.post('/api/coding/assist', async (req, res) => {
       review: `Perform a thorough senior engineering code review of this ${language} code (correctness, security, performance, readability).\n\`\`\`${language}\n${code}\n\`\`\``,
       explain: `Explain what this ${language} code does step-by-step in clear plain language.\n\`\`\`${language}\n${code}\n\`\`\``,
       docs: `Generate clean technical documentation (module overview, function/class API docs, usage examples) in Markdown for this ${language} code:\n\`\`\`${language}\n${code}\n\`\`\``,
+      refactor: `Refactor this ${language} code to improve modularity, readability, type safety, and error handling while preserving exact behavior.\n${prompt ? `Notes: ${prompt}\n` : ''}\n\`\`\`${language}\n${code}\n\`\`\`\nReturn a concise summary of changes and a single updated fenced \`\`\`${language} block.`,
+      tests: `Write comprehensive, runnable unit tests covering happy paths and edge cases for this ${language} code:\n\`\`\`${language}\n${code}\n\`\`\`\nReturn a fenced \`\`\`${language} test block.`,
+      project_analyze: `Perform a multi-file architecture & quality audit across this Coding Studio project (${filePath || 'all files'}):\n\n${(allFilesSummary || code).slice(0, 48000)}\n\nIdentify cross-file dependencies, structural gaps, security risks, and priority improvements.`,
     };
 
     const startMs = performance.now();
@@ -1706,7 +2142,14 @@ app.post('/api/coding/assist', async (req, res) => {
       model: 'gemini-4-hydrogen',
       contents: actionPrompts[action] || actionPrompts.review,
     });
-    recordModelMetric('gemini-4-hydrogen', performance.now() - startMs, 'success');
+    const pTok = response.usageMetadata?.promptTokenCount ?? Math.ceil((code || '').length / 4);
+    const cTok = response.usageMetadata?.candidatesTokenCount ?? Math.ceil((response.text || '').length / 4);
+    recordModelMetric('gemini-4-hydrogen', performance.now() - startMs, 'success', undefined, {
+      endpoint: '/api/coding/assist',
+      promptTokens: pTok,
+      completionTokens: cTok,
+      tokensEstimated: !response.usageMetadata?.totalTokenCount,
+    });
     res.json({ output: response.text || '' });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Coding assist failed' });

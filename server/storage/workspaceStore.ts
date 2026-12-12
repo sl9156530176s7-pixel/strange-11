@@ -3,20 +3,24 @@ import fs from 'fs';
 import path from 'path';
 import type {
   ActiveSessionInfo,
+  AdminFeatureConfig,
   AppSettings,
+  AuditLogEntry,
   LoginHistoryEntry,
   UserAccount,
   WorkspaceFile,
   WorkspaceSnapshot,
 } from '../../src/types/strange.ts';
 
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
 const DATA_ROOT = path.resolve(process.cwd(), 'data');
 const USERS_DIR = path.resolve(DATA_ROOT, 'users');
 const UPLOADS_DIR = path.resolve(DATA_ROOT, 'uploads');
 const BACKUPS_DIR = path.resolve(DATA_ROOT, 'backups');
 const AUTH_FILE = path.resolve(DATA_ROOT, 'auth.json');
+const AUDIT_FILE = path.resolve(DATA_ROOT, 'audit-log.json');
+const ADMIN_CONFIG_FILE = path.resolve(DATA_ROOT, 'admin-config.json');
 
 const SESSION_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
@@ -463,6 +467,9 @@ export function defaultUserData(): PersistedUserData {
     creativeProjects: [],
     generatedImages: [],
     agentTasks: [],
+    projects: [],
+    videoCollections: [],
+    knowledgeCollections: [],
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -484,6 +491,9 @@ function migrateUserData(raw: Partial<PersistedUserData>): PersistedUserData {
     creativeProjects: Array.isArray(raw.creativeProjects) ? raw.creativeProjects : [],
     generatedImages: Array.isArray(raw.generatedImages) ? raw.generatedImages : [],
     agentTasks: Array.isArray(raw.agentTasks) ? raw.agentTasks : [],
+    projects: Array.isArray(raw.projects) ? raw.projects : [],
+    videoCollections: Array.isArray(raw.videoCollections) ? raw.videoCollections : [],
+    knowledgeCollections: Array.isArray(raw.knowledgeCollections) ? raw.knowledgeCollections : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
   };
 
@@ -622,3 +632,107 @@ export function deleteUserBinaryFile(userId: string, fileId: string): void {
     fs.unlinkSync(target);
   }
 }
+
+export function appendAuditLog(entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): void {
+  try {
+    ensureDirs();
+    const existing = readAuditLogs();
+    const next: AuditLogEntry[] = [
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        ...entry,
+      },
+      ...existing,
+    ].slice(0, 120);
+    atomicWriteJson(AUDIT_FILE, next);
+  } catch {
+    // Non-fatal audit write
+  }
+}
+
+export function readAuditLogs(): AuditLogEntry[] {
+  if (!fs.existsSync(AUDIT_FILE)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(AUDIT_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function readAdminConfig(): AdminFeatureConfig {
+  const fallback: AdminFeatureConfig = { maintenanceBanner: '', disabledTabs: [] };
+  if (!fs.existsSync(ADMIN_CONFIG_FILE)) return fallback;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(ADMIN_CONFIG_FILE, 'utf8')) as Partial<AdminFeatureConfig>;
+    return {
+      maintenanceBanner: typeof parsed.maintenanceBanner === 'string' ? parsed.maintenanceBanner : '',
+      disabledTabs: Array.isArray(parsed.disabledTabs) ? parsed.disabledTabs : [],
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeAdminConfig(config: AdminFeatureConfig): AdminFeatureConfig {
+  ensureDirs();
+  const sanitized: AdminFeatureConfig = {
+    maintenanceBanner: String(config.maintenanceBanner || '').slice(0, 240),
+    disabledTabs: Array.isArray(config.disabledTabs) ? config.disabledTabs.slice(0, 20) : [],
+  };
+  atomicWriteJson(ADMIN_CONFIG_FILE, sanitized);
+  return sanitized;
+}
+
+// Privacy-preserving aggregate totals for Owner Admin Control Center (zero private content exposed)
+export function getWorkspaceAggregateStats(): {
+  conversations: number;
+  files: number;
+  projects: number;
+  knowledgeCollections: number;
+  workspaceCount: number;
+  registeredAccountsCount: number;
+  totalFileBytes: number;
+} {
+  ensureDirs();
+  const accounts = readAuthRecords();
+  const userFiles = fs.existsSync(USERS_DIR)
+    ? fs.readdirSync(USERS_DIR).filter((f) => f.endsWith('.json'))
+    : [];
+
+  let files = 0;
+  let totalFileBytes = 0;
+  let projects = 0;
+  let conversations = 0;
+  let knowledgeCollections = 0;
+
+  for (const fileName of userFiles) {
+    try {
+      const full = resolveConfinedPath(USERS_DIR, fileName);
+      const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as Partial<PersistedUserData>;
+      files += Array.isArray(parsed.files) ? parsed.files.length : 0;
+      totalFileBytes += Array.isArray(parsed.files)
+        ? parsed.files.reduce((acc, f) => acc + (f.size || 0), 0)
+        : 0;
+      projects += Array.isArray(parsed.projects) ? parsed.projects.length : 0;
+      conversations += Array.isArray(parsed.conversations) ? parsed.conversations.length : 0;
+      knowledgeCollections += Array.isArray(parsed.knowledgeCollections)
+        ? parsed.knowledgeCollections.length
+        : 0;
+    } catch {
+      // skip corrupt record
+    }
+  }
+
+  return {
+    conversations,
+    files,
+    projects,
+    knowledgeCollections,
+    workspaceCount: userFiles.length,
+    registeredAccountsCount: accounts.length,
+    totalFileBytes,
+  };
+}
+

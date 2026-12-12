@@ -46,9 +46,11 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState(researchHistory[0]?.reportMarkdown || '');
   const [sources, setSources] = useState<GroundingSource[]>(researchHistory[0]?.sources || []);
+  const [subtopics, setSubtopics] = useState<string[]>(researchHistory[0]?.subtopics || []);
   const [activeQueryLabel, setActiveQueryLabel] = useState(researchHistory[0]?.query || '');
   const [sideTab, setSideTab] = useState<'sources' | 'history' | 'saved'>('sources');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [exportingFmt, setExportingFmt] = useState<'pdf' | 'docx' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleResearch = async (e: React.FormEvent) => {
@@ -64,20 +66,22 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
       .filter((u) => u.startsWith('http://') || u.startsWith('https://'));
 
     try {
-      const res = await apiJson<{ reportMarkdown: string; sources: GroundingSource[] }>(
-        '/api/research/web',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            query: query.trim(),
-            urls,
-            language,
-            level,
-          }),
-        }
-      );
+      const res = await apiJson<{
+        reportMarkdown: string;
+        sources: GroundingSource[];
+        subtopics?: string[];
+      }>('/api/research/web', {
+        method: 'POST',
+        body: JSON.stringify({
+          query: query.trim(),
+          urls,
+          language,
+          level,
+        }),
+      });
       setReport(res.reportMarkdown);
       setSources(res.sources);
+      setSubtopics(res.subtopics || []);
       setActiveQueryLabel(query.trim());
       setSideTab('sources');
 
@@ -87,6 +91,7 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
         level,
         reportMarkdown: res.reportMarkdown,
         sources: res.sources,
+        subtopics: res.subtopics,
         createdAt: new Date().toISOString(),
       });
     } catch (err) {
@@ -96,7 +101,7 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
     }
   };
 
-  const handleExport = () => {
+  const handleExportMd = () => {
     const sourceSection =
       sources.length > 0
         ? `\n\n## Verified Sources\n${sources.map((s) => `- [${s.title}](${s.uri})`).join('\n')}`
@@ -106,6 +111,38 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
       `# Research Report: ${activeQueryLabel || query}\n\n${report}${sourceSection}`,
       'text/markdown; charset=utf-8'
     );
+  };
+
+  const handleExportBinary = async (fmt: 'pdf' | 'docx') => {
+    if (!report) return;
+    setExportingFmt(fmt);
+    try {
+      const sourceSection =
+        sources.length > 0
+          ? `\n\n## Verified Sources\n${sources.map((s) => `- ${s.title} (${s.uri})`).join('\n')}`
+          : '';
+      const resp = await fetch('/api/files/generate-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `Research: ${activeQueryLabel || query || 'Report'}`,
+          format: fmt,
+          content: `${report}${sourceSection}`,
+        }),
+      });
+      if (!resp.ok) throw new Error('Export failed');
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `strange11-research-${Date.now()}.${fmt}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Document export failed');
+    } finally {
+      setExportingFmt(null);
+    }
   };
 
   const handleSaveNote = () => {
@@ -120,6 +157,12 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
     setSavedNotice(true);
   };
 
+  const reliabilityLabel = (tier?: GroundingSource['reliabilityTier']) => {
+    if (tier === 'official_or_academic') return 'Official / Academic Domain';
+    if (tier === 'reputable_news_or_docs') return 'Established Reference / Docs';
+    return 'General Web Source';
+  };
+
   return (
     <div className="flex h-full flex-col gap-5 p-6 overflow-y-auto">
       <div className="border-b border-slate-200 dark:border-slate-800/80 pb-4">
@@ -127,7 +170,7 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
           AI Web Research Engine
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Quick, Standard, or Deep live search with verified citations, source extraction, and research archive.
+          Quick, Standard, or Deep live search with subtopic synthesis, domain-tier tagging, and PDF/DOCX/MD exports.
         </p>
       </div>
 
@@ -181,8 +224,13 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
       )}
 
       {loading && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] p-6 text-sm text-cyan-600 dark:text-cyan-300">
-          Running {level} web research and verifying cited sources...
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A0F1A] p-5 space-y-2">
+          <p className="text-sm font-medium text-cyan-600 dark:text-cyan-300">
+            Running {level} web research pipeline...
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            1. Expanding subtopics · 2. Live Search &amp; URL Context retrieval · 3. Cross-checking conflicting claims &amp; domain tiers
+          </p>
         </div>
       )}
 
@@ -198,25 +246,51 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
                 <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
                   {activeQueryLabel || 'Research Synthesis'}
                 </h3>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleSaveNote}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <BookmarkPlus className="h-3.5 w-3.5" />
-                    <span>{savedNotice ? 'Saved' : 'Save to Notes'}</span>
+                    <span>{savedNotice ? 'Saved' : 'Save Note'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={handleExport}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                    onClick={handleExportMd}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-700 whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Export .MD</span>
+                    <span>.MD</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingFmt === 'pdf'}
+                    onClick={() => void handleExportBinary('pdf')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{exportingFmt === 'pdf' ? '...' : '.PDF'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingFmt === 'docx'}
+                    onClick={() => void handleExportBinary('docx')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{exportingFmt === 'docx' ? '...' : '.DOCX'}</span>
                   </button>
                 </div>
               </div>
+
+              {subtopics.length > 0 && (
+                <div className="border-b border-slate-200 dark:border-slate-800/70 pb-3 text-xs text-slate-500">
+                  <span className="font-medium text-slate-700 dark:text-slate-300">Sections: </span>
+                  {subtopics.join(' · ')}
+                </div>
+              )}
+
               <MarkdownRenderer content={report} />
             </>
           )}
@@ -307,6 +381,9 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
                         </div>
                         <p className="mt-1 truncate text-[11px] text-slate-500 font-mono">
                           {src.uri}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-slate-400">
+                          {reliabilityLabel(src.reliabilityTier)}
                         </p>
                       </li>
                     );

@@ -63,10 +63,17 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({
           animate={{ opacity: 1, scale: 1 }}
           exit={disableMotion ? undefined : { opacity: 0, scale: 0.98 }}
           transition={{ duration: disableMotion ? 0 : 0.22, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed inset-0 z-50 flex flex-col justify-between bg-[#05070C]/98 text-slate-100 backdrop-blur-xl"
+          className="fixed inset-0 z-50 flex flex-col justify-between bg-[#03060E]/98 text-slate-100 backdrop-blur-xl"
         >
+          {/* Ambient Holographic Grid & Radial Stage Glow */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 hud-grid-bg opacity-45" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(34,211,238,0.13),transparent_58%)]"
+          />
+
           {/* Top Bar */}
-          <div className="flex items-center justify-between border-b border-slate-800/70 px-6 py-4">
+          <div className="relative z-10 flex items-center justify-between border-b border-slate-800/70 px-6 py-4">
             <div className="flex items-center gap-4">
               <span className="font-display text-lg font-semibold tracking-tight text-white">
                 STRANGE 11 Voice Interface
@@ -89,41 +96,49 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({
           </div>
 
           {/* Center Core & Live Transcript */}
-          <div className="flex flex-1 flex-col items-center justify-center px-6 py-8 overflow-y-auto">
-            <StrangeCore
-              state={coreState}
-              amplitude={liveAmplitude}
-              size="lg"
-              accentColor={accentColor}
-              reducedMotion={reducedMotion}
-              animationsEnabled={animationsEnabled}
-              onClick={liveConnected ? onInterrupt : onStartLive}
-            />
+          <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-8 overflow-y-auto">
+            <div className="relative flex items-center justify-center">
+              {!disableMotion && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute h-72 w-72 rounded-full border border-cyan-500/15 bg-[radial-gradient(circle,rgba(34,211,238,0.08),transparent_70%)]"
+                />
+              )}
+              <StrangeCore
+                state={coreState}
+                amplitude={liveAmplitude}
+                size="xl"
+                accentColor={accentColor}
+                reducedMotion={reducedMotion}
+                animationsEnabled={animationsEnabled}
+                onClick={liveConnected ? onInterrupt : onStartLive}
+              />
+            </div>
 
-            {/* Reactive Voice Wave Equalizer */}
-            <div aria-hidden="true" className="mt-5 flex h-7 items-center justify-center gap-1">
-              {Array.from({ length: 20 }, (_, idx) => {
-                const centerDist = Math.abs(idx - 9.5) / 9.5;
-                const envelope = 1 - centerDist * 0.55;
-                const scaleY =
-                  liveStatus === 'speaking' || liveStatus === 'listening'
-                    ? Math.max(
-                        0.18,
-                        Math.min(
-                          1,
-                          (0.2 + liveAmplitude * 1.15) *
-                            envelope *
-                            (0.55 + 0.45 * Math.abs(Math.sin(idx * 1.2 + liveAmplitude * 8.5)))
-                        )
+            {/* Reactive Mirrored 32-Bar Harmonic Spectrum */}
+            <div aria-hidden="true" className="mt-6 flex h-10 items-center justify-center gap-1">
+              {Array.from({ length: 32 }, (_, idx) => {
+                const centerDist = Math.abs(idx - 15.5) / 15.5;
+                const envelope = 1 - centerDist * 0.62;
+                const isActive = liveStatus === 'speaking' || liveStatus === 'listening';
+                const scaleY = isActive
+                  ? Math.max(
+                      0.18,
+                      Math.min(
+                        1,
+                        (0.24 + liveAmplitude * 1.25) *
+                          envelope *
+                          (0.5 + 0.5 * Math.abs(Math.sin(idx * 1.15 + liveAmplitude * 9.5)))
                       )
-                    : 0.14;
+                    )
+                  : 0.14;
                 return (
                   <span
                     key={idx}
-                    className={`w-1 h-6 rounded-full transition-transform duration-75 ${
-                      liveStatus === 'speaking' || liveStatus === 'listening'
-                        ? 'bg-cyan-400'
-                        : 'bg-slate-700'
+                    className={`w-1 h-9 rounded-full transition-transform duration-75 ${
+                      isActive
+                        ? 'bg-gradient-to-t from-blue-500 via-cyan-400 to-sky-200'
+                        : 'bg-slate-800'
                     }`}
                     style={{ transform: `scaleY(${scaleY})` }}
                   />

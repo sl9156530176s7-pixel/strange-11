@@ -57,22 +57,23 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
   // Calibrated tick coordinates for outer compass ring
   const compassTicks = useMemo(
     () =>
-      Array.from({ length: 24 }, (_, idx) => {
-        const rad = (idx * 15 * Math.PI) / 180;
-        const rInner = idx % 2 === 0 ? 67 : 70;
+      Array.from({ length: 36 }, (_, idx) => {
+        const rad = (idx * 10 * Math.PI) / 180;
+        const major = idx % 3 === 0;
+        const rInner = major ? 65 : 69.5;
         const rOuter = 74;
         return {
           x1: 80 + Math.cos(rad) * rInner,
           y1: 80 + Math.sin(rad) * rInner,
           x2: 80 + Math.cos(rad) * rOuter,
           y2: 80 + Math.sin(rad) * rOuter,
-          major: idx % 2 === 0,
+          major,
         };
       }),
     []
   );
 
-  // Swirling particle vortex convergence + shockwave burst locked onto emblem coordinates
+  // 3D depth-projected swirling particle vortex + holographic filaments + shockwave flare
   useEffect(() => {
     if (disableMotion) return;
     const canvas = canvasRef.current;
@@ -90,34 +91,35 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
     resize();
     window.addEventListener('resize', resize);
 
-    const particleCount = 135;
+    const particleCount = 160;
     const particles = Array.from({ length: particleCount }, (_, i) => {
       const baseAngle = (i / particleCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
       const startDist =
-        Math.max(window.innerWidth, window.innerHeight) * (0.36 + Math.random() * 0.42);
+        Math.max(window.innerWidth, window.innerHeight) * (0.38 + Math.random() * 0.48);
       const orbitLayer = i % 3;
       return {
         angle: baseAngle,
-        swirlTurns: (orbitLayer % 2 === 0 ? 1 : -1) * (1.2 + Math.random() * 1.1),
+        swirlTurns: (orbitLayer % 2 === 0 ? 1 : -1) * (1.35 + Math.random() * 1.1),
         dist: startDist,
-        targetRadius: 68 + orbitLayer * 16 + (Math.random() - 0.5) * 5,
-        angularVel: (orbitLayer === 1 ? -1 : 1) * (0.007 + (i % 5) * 0.0022),
-        size: 1.1 + Math.random() * 1.9,
+        targetRadius: 72 + orbitLayer * 20 + (Math.random() - 0.5) * 6,
+        angularVel: (orbitLayer === 1 ? -1 : 1) * (0.008 + (i % 6) * 0.0024),
+        zTilt: 0.72 + orbitLayer * 0.14,
+        size: 1.0 + Math.random() * 2.1,
         alpha: 0.45 + Math.random() * 0.55,
-        color: i % 4 === 0 ? '#67E8F9' : i % 2 === 0 ? '#22D3EE' : '#3B82F6',
+        color: i % 5 === 0 ? '#E0F2FE' : i % 3 === 0 ? '#67E8F9' : i % 2 === 0 ? '#22D3EE' : '#3B82F6',
         prevX: null as number | null,
         prevY: null as number | null,
       };
     });
 
-    // Subtle deep-field ambient dust particles
-    const ambientDust = Array.from({ length: 42 }, () => ({
+    // Subtle deep-field parallax star dust
+    const ambientDust = Array.from({ length: 56 }, () => ({
       x: Math.random() * window.innerWidth,
       y: Math.random() * window.innerHeight,
-      vx: (Math.random() - 0.5) * 0.3,
-      vy: (Math.random() - 0.5) * 0.3,
-      r: 0.6 + Math.random() * 1.2,
-      a: 0.15 + Math.random() * 0.35,
+      vx: (Math.random() - 0.5) * 0.35,
+      vy: (Math.random() - 0.5) * 0.35,
+      r: 0.6 + Math.random() * 1.3,
+      a: 0.15 + Math.random() * 0.38,
     }));
 
     const startAt = performance.now();
@@ -129,7 +131,6 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
       const w = window.innerWidth;
       const h = window.innerHeight;
 
-      // Measure emblem center so particles converge straight onto the S11 crest
       let cx = w / 2;
       let cy = h / 2 - 75;
       if (emblemRef.current) {
@@ -140,11 +141,11 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         }
       }
 
-      // Soft motion-blur trail clear
-      ctx.fillStyle = 'rgba(3, 6, 12, 0.24)';
+      // Crisp dark trails
+      ctx.fillStyle = 'rgba(2, 5, 11, 0.24)';
       ctx.fillRect(0, 0, w, h);
 
-      // Draw drifting background dust
+      // Ambient drifting deep-field particles
       for (const d of ambientDust) {
         d.x = (d.x + d.vx + w) % w;
         d.y = (d.y + d.vy + h) % h;
@@ -154,39 +155,48 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         ctx.fill();
       }
 
-      const rawConverge = Math.min(1, elapsed / 1050);
+      const rawConverge = Math.min(1, elapsed / 1000);
       const easedConverge = easeOutExpo(rawConverge);
 
-      if (rawConverge >= 0.9 && shockwaveStart === null) {
+      if (rawConverge >= 0.88 && shockwaveStart === null) {
         shockwaveStart = now;
       }
       if (phaseRef.current === 'reveal' && revealBurstStart === null) {
         revealBurstStart = now;
       }
 
+      // Soft volumetric radial energy field behind emblem
+      const coreGlow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 190 * easedConverge + 40);
+      coreGlow.addColorStop(0, `rgba(34, 211, 238, ${0.18 * easedConverge})`);
+      coreGlow.addColorStop(0.5, `rgba(37, 99, 235, ${0.09 * easedConverge})`);
+      coreGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = coreGlow;
+      ctx.fillRect(cx - 240, cy - 240, 480, 480);
+
       const ringPoints: Array<{ x: number; y: number; color: string }> = [];
 
-      // Swirling convergence & glowing streak trails
+      // Swirling 3D-elliptical convergence & glowing streak trails
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         p.angle += p.angularVel;
         const swirlOffset = p.swirlTurns * Math.PI * (1 - easedConverge);
         const theta = p.angle + swirlOffset;
-        const breath = Math.sin(now * 0.003 + i) * (rawConverge >= 1 ? 2.5 : 0);
+        const breath = Math.sin(now * 0.0032 + i) * (rawConverge >= 1 ? 3 : 0);
         const currR = p.dist * (1 - easedConverge) + (p.targetRadius + breath) * easedConverge;
 
+        const yScale = 1 - (1 - p.zTilt) * easedConverge;
         const x = cx + Math.cos(theta) * currR;
-        const y = cy + Math.sin(theta) * currR;
+        const y = cy + Math.sin(theta) * currR * yScale;
 
         if (p.prevX !== null && p.prevY !== null) {
           ctx.beginPath();
           ctx.moveTo(p.prevX, p.prevY);
           ctx.lineTo(x, y);
           ctx.strokeStyle =
-            p.color === '#67E8F9'
-              ? `rgba(103, 232, 249, ${p.alpha * 0.55})`
-              : `rgba(59, 130, 246, ${p.alpha * 0.45})`;
-          ctx.lineWidth = p.size * 0.9;
+            p.color === '#E0F2FE' || p.color === '#67E8F9'
+              ? `rgba(103, 232, 249, ${p.alpha * 0.62})`
+              : `rgba(59, 130, 246, ${p.alpha * 0.48})`;
+          ctx.lineWidth = p.size * 0.95;
           ctx.stroke();
         }
 
@@ -200,51 +210,51 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         p.prevX = x;
         p.prevY = y;
 
-        if (easedConverge > 0.72 && i % 3 === 0) {
+        if (easedConverge > 0.7 && i % 3 === 0) {
           ringPoints.push({ x, y, color: p.color });
         }
       }
 
-      // Delicate holographic lattice links between inner orbital nodes
+      // Holographic lattice connections around core
       if (ringPoints.length > 2) {
-        ctx.lineWidth = 0.75;
+        ctx.lineWidth = 0.8;
         for (let i = 0; i < ringPoints.length; i++) {
           const a = ringPoints[i];
           const b = ringPoints[(i + 1) % ringPoints.length];
           const dist = Math.hypot(a.x - b.x, a.y - b.y);
-          if (dist < 64) {
+          if (dist < 72) {
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
-            ctx.strokeStyle = `rgba(34, 211, 238, ${0.22 * (1 - dist / 64)})`;
+            ctx.strokeStyle = `rgba(34, 211, 238, ${0.26 * (1 - dist / 72)})`;
             ctx.stroke();
           }
         }
       }
 
-      // Energy lock-in shockwave ring
+      // Dual Energy Lock-In Shockwaves
       if (shockwaveStart !== null) {
-        const swAge = (now - shockwaveStart) / 900;
+        const swAge = (now - shockwaveStart) / 950;
         if (swAge < 1) {
           const swEased = easeOutExpo(swAge);
-          const radius = 58 + swEased * 220;
+          const radius = 58 + swEased * 250;
           ctx.beginPath();
           ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(34, 211, 238, ${(1 - swAge) * 0.55})`;
-          ctx.lineWidth = 2.2 * (1 - swAge * 0.7);
+          ctx.strokeStyle = `rgba(34, 211, 238, ${(1 - swAge) * 0.62})`;
+          ctx.lineWidth = 2.4 * (1 - swAge * 0.7);
           ctx.stroke();
         }
       }
 
-      // Final brand reveal radiance shockwave
+      // Brand reveal light-flare wave
       if (revealBurstStart !== null) {
         const rbAge = (now - revealBurstStart) / 1100;
         if (rbAge < 1) {
           const rbEased = easeOutExpo(rbAge);
           ctx.beginPath();
-          ctx.arc(cx, cy, 70 + rbEased * 340, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - rbAge) * 0.45})`;
-          ctx.lineWidth = 1.8;
+          ctx.arc(cx, cy, 70 + rbEased * 380, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(103, 232, 249, ${(1 - rbAge) * 0.5})`;
+          ctx.lineWidth = 2;
           ctx.stroke();
         }
       }
@@ -263,8 +273,8 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
   // Choreographed early phases without blocking real check progress
   useEffect(() => {
     if (disableMotion) return;
-    const t1 = setTimeout(() => setPhase('core'), 480);
-    const t2 = setTimeout(() => setPhase('checks'), 920);
+    const t1 = setTimeout(() => setPhase('core'), 460);
+    const t2 = setTimeout(() => setPhase('checks'), 880);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -272,7 +282,7 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
   }, [disableMotion]);
 
   // Evaluate real system statuses sequentially
-  const stepDelay = disableMotion ? 40 : 185;
+  const stepDelay = disableMotion ? 40 : 180;
   const connectedCount = useMemo(() => models.filter((m) => m.connected).length, [models]);
 
   useEffect(() => {
@@ -280,7 +290,6 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     const runChecks = async () => {
-      // 1. AI Engine
       await wait(stepDelay);
       if (cancelled) return;
       const engineOk = Boolean(healthStatus?.geminiConfigured || capabilities?.geminiConfigured);
@@ -298,7 +307,6 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         )
       );
 
-      // 2. Models
       await wait(stepDelay);
       if (cancelled) return;
       const unconfigured = models.filter((m) => !m.connected).length;
@@ -320,7 +328,6 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         )
       );
 
-      // 3. Voice Systems
       await wait(stepDelay);
       if (cancelled) return;
       const hasMedia =
@@ -345,7 +352,6 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         )
       );
 
-      // 4. Memory
       await wait(stepDelay);
       if (cancelled) return;
       setChecks((prev) =>
@@ -358,7 +364,6 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         )
       );
 
-      // 5. Application Services
       await wait(stepDelay);
       if (cancelled) return;
       const svcParts: string[] = [];
@@ -380,7 +385,6 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         )
       );
 
-      // 6. Workspace
       await wait(stepDelay);
       if (cancelled) return;
       setChecks((prev) =>
@@ -444,14 +448,15 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         scale: phase === 'exiting' && !disableMotion ? 1.03 : 1,
       }}
       transition={{ duration: disableMotion ? 0.05 : 0.34, ease: [0.16, 1, 0.3, 1] }}
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#03060C] text-slate-100 ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#02050B] text-slate-100 ${
         phase === 'exiting' ? 'pointer-events-none' : ''
       }`}
     >
-      {/* Subtle radial depth backdrop */}
+      {/* Architectural Grid + Radial Depth Backdrop */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 hud-grid-bg opacity-45" />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(14,116,144,0.16),rgba(3,6,12,0.95)_62%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(14,116,144,0.22),rgba(2,5,11,0.96)_62%)]"
       />
 
       {!disableMotion && (
@@ -476,7 +481,7 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         <button
           type="button"
           onClick={handleSkip}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/15 hover:border-cyan-400/60 transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-slate-950/90 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/15 hover:border-cyan-400/70 transition-colors"
         >
           <SkipForward className="h-3.5 w-3.5" />
           <span>Skip Intro</span>
@@ -491,38 +496,45 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
           initial={disableMotion ? { opacity: 1, scale: 1 } : { opacity: 0.2, scale: 0.72 }}
           animate={{
             opacity: phase === 'particles' && !disableMotion ? 0.45 : 1,
-            scale: phase === 'reveal' && !disableMotion ? 1.08 : 1,
+            scale: phase === 'reveal' && !disableMotion ? 1.1 : 1,
           }}
           transition={{ duration: disableMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] }}
-          className="relative flex h-40 w-40 items-center justify-center"
+          className="relative flex h-44 w-44 items-center justify-center perspective-stage"
         >
           {!disableMotion && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-2 rounded-full border border-cyan-400/35 animate-sonar-ripple"
-            />
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-2 rounded-full border border-cyan-400/40 animate-sonar-ripple"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-[-6%] rounded-full border border-dashed border-cyan-400/35 animate-orbit-3d-a"
+              />
+            </>
           )}
 
           <svg
             viewBox="0 0 160 160"
-            className={`h-40 w-40 overflow-visible ${
-              disableMotion ? '' : 'drop-shadow-[0_0_28px_rgba(34,211,238,0.45)]'
+            className={`relative z-10 h-44 w-44 overflow-visible ${
+              disableMotion ? '' : 'drop-shadow-[0_0_32px_rgba(34,211,238,0.52)]'
             }`}
             aria-label="STRANGE CREATION Core Emblem"
           >
             <defs>
               <radialGradient id="scCoreGlow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#22D3EE" stopOpacity="0.92" />
-                <stop offset="55%" stopColor="#2563EB" stopOpacity="0.38" />
-                <stop offset="100%" stopColor="#03060C" stopOpacity="0" />
+                <stop offset="0%" stopColor="#BAE6FD" stopOpacity="0.92" />
+                <stop offset="45%" stopColor="#22D3EE" stopOpacity="0.5" />
+                <stop offset="78%" stopColor="#2563EB" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#02050B" stopOpacity="0" />
               </radialGradient>
               <linearGradient id="scSweepGrad" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#22D3EE" stopOpacity="0" />
-                <stop offset="100%" stopColor="#22D3EE" stopOpacity="0.65" />
+                <stop offset="100%" stopColor="#BAE6FD" stopOpacity="0.7" />
               </linearGradient>
             </defs>
 
-            <circle cx="80" cy="80" r="74" fill="url(#scCoreGlow)" opacity="0.55" />
+            <circle cx="80" cy="80" r="76" fill="url(#scCoreGlow)" opacity="0.65" />
 
             {/* Outer calibrated degree ticks */}
             <g className={disableMotion ? '' : 'animate-orbit-slow'}>
@@ -534,8 +546,8 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
                   x2={t.x2}
                   y2={t.y2}
                   stroke={t.major ? '#38BDF8' : '#1D4ED8'}
-                  strokeWidth={t.major ? 1.5 : 1}
-                  strokeOpacity={t.major ? 0.75 : 0.4}
+                  strokeWidth={t.major ? 1.5 : 0.9}
+                  strokeOpacity={t.major ? 0.8 : 0.42}
                 />
               ))}
             </g>
@@ -544,49 +556,52 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
             <circle
               cx="80"
               cy="80"
-              r="60"
+              r="61"
               fill="none"
               stroke="#2563EB"
-              strokeWidth="1.6"
-              strokeDasharray="22 9 6 9"
+              strokeWidth="1.7"
+              strokeDasharray="24 9 6 9"
               className={disableMotion ? '' : 'animate-orbit-med'}
             />
 
             {/* Counter-rotating cyan plasma ring */}
-            <circle
-              cx="80"
-              cy="80"
-              r="47"
-              fill="none"
-              stroke="#22D3EE"
-              strokeWidth="2.2"
-              strokeDasharray="30 10 8 10"
-              className={disableMotion ? '' : 'animate-orbit-reverse'}
-            />
+            <g className={disableMotion ? '' : 'animate-orbit-reverse'}>
+              <circle
+                cx="80"
+                cy="80"
+                r="48"
+                fill="none"
+                stroke="#22D3EE"
+                strokeWidth="2.3"
+                strokeDasharray="32 10 8 10"
+              />
+              <circle cx="128" cy="80" r="2.8" fill="#E0F2FE" />
+              <circle cx="32" cy="80" r="2.4" fill="#38BDF8" />
+            </g>
 
             {/* Scanner sweep arc */}
             {!disableMotion && (
               <path
-                d="M 80 80 L 80 34 A 46 46 0 0 1 120 57 Z"
+                d="M 80 80 L 80 33 A 47 47 0 0 1 121 57 Z"
                 fill="url(#scSweepGrad)"
-                opacity="0.35"
+                opacity="0.4"
                 className="animate-radar-sweep"
               />
             )}
 
             {/* Inner precision hex shield */}
             <polygon
-              points="80,44 111,62 111,98 80,116 49,98 49,62"
-              fill="rgba(7, 15, 32, 0.92)"
+              points="80,43 112,61.5 112,98.5 80,117 48,98.5 48,61.5"
+              fill="rgba(6, 13, 28, 0.94)"
               stroke="#38BDF8"
-              strokeWidth="1.6"
+              strokeWidth="1.8"
               className={disableMotion ? '' : 'animate-core-breathe'}
             />
             <polygon
-              points="80,50 106,65 106,95 80,110 54,95 54,65"
+              points="80,49 107,64.5 107,95.5 80,111 53,95.5 53,64.5"
               fill="none"
               stroke="#22D3EE"
-              strokeOpacity="0.35"
+              strokeOpacity="0.42"
               strokeWidth="1"
             />
             <text
@@ -628,19 +643,30 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
               </h1>
 
               {/* Real Diagnostic Progress Rail */}
-              <div className="mx-auto mt-3 h-1 w-48 overflow-hidden rounded-full bg-slate-800/90">
+              <div className="mx-auto mt-3 h-1 w-52 overflow-hidden rounded-full bg-slate-800/90">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-300 transition-transform duration-300 ease-out origin-left"
+                  className="h-full rounded-full bg-gradient-to-r from-blue-500 via-cyan-400 to-sky-200 transition-transform duration-300 ease-out origin-left"
                   style={{ transform: `scaleX(${Math.max(0.08, progressRatio)})` }}
                 />
               </div>
 
-              {/* Sequential Real Status Checks */}
-              <div className="relative mt-5 w-full overflow-hidden rounded-xl border border-slate-800/90 bg-[#060B16]/90 p-4 text-left backdrop-blur-md">
+              {/* Sequential Real Status Checks with Precision HUD Corner Brackets */}
+              <div className="relative mt-5 w-full overflow-hidden rounded-xl border border-slate-800/90 glass-hud p-4 text-left">
+                {/* Specular Top Edge */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/60 to-transparent"
+                />
+                {/* Corner Targeting Brackets */}
+                <span aria-hidden="true" className="pointer-events-none absolute top-1.5 left-1.5 h-2.5 w-2.5 border-t border-l border-cyan-400/50" />
+                <span aria-hidden="true" className="pointer-events-none absolute top-1.5 right-1.5 h-2.5 w-2.5 border-t border-r border-cyan-400/50" />
+                <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 left-1.5 h-2.5 w-2.5 border-b border-l border-cyan-400/50" />
+                <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 right-1.5 h-2.5 w-2.5 border-b border-r border-cyan-400/50" />
+
                 {!disableMotion && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-cyan-400/10 to-transparent animate-scanline-glide"
+                    className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-cyan-400/12 to-transparent animate-scanline-glide"
                   />
                 )}
                 <div className="relative space-y-2.5">
@@ -702,17 +728,17 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
                 initial={disableMotion ? false : { letterSpacing: '0.32em', opacity: 0 }}
                 animate={{ letterSpacing: '0.14em', opacity: 1 }}
                 transition={{ duration: disableMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
-                className="font-display text-4xl sm:text-5xl font-bold text-white drop-shadow-[0_0_24px_rgba(34,211,238,0.35)]"
+                className="font-display text-4xl sm:text-5xl font-bold text-white drop-shadow-[0_0_28px_rgba(34,211,238,0.42)]"
               >
-                STRANGE 11
+                STRANGE 11 <span className="text-cyan-400">V3</span>
               </motion.h1>
               <motion.p
                 initial={disableMotion ? false : { opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35, delay: disableMotion ? 0 : 0.12 }}
-                className="font-mono text-xs sm:text-sm tracking-[0.22em] text-cyan-300 uppercase"
+                className="font-mono text-xs sm:text-sm tracking-[0.2em] text-cyan-300 uppercase"
               >
-                BEYOND COMMANDS. BEYOND INTELLIGENCE.
+                ONE AI. MULTIPLE INTELLIGENCES. UNLIMITED POSSIBILITIES.
               </motion.p>
               <motion.div
                 initial={disableMotion ? false : { opacity: 0, y: 6 }}

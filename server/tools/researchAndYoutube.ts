@@ -368,6 +368,40 @@ Output a structured comparison table (Scope, Depth, Target Audience, Transcript 
   return { comparisonMarkdown: resp.text || 'Comparison unavailable.' };
 }
 
+function classifyDomainReliability(rawUri: string): GroundingSource['reliabilityTier'] {
+  try {
+    const host = new URL(rawUri).hostname.toLowerCase();
+    if (
+      host.endsWith('.gov') ||
+      host.endsWith('.edu') ||
+      host.endsWith('.ac.uk') ||
+      host.endsWith('.ac.in') ||
+      host.includes('arxiv.org') ||
+      host.includes('nih.gov') ||
+      host.includes('who.int') ||
+      host.includes('ieee.org')
+    ) {
+      return 'official_or_academic';
+    }
+    if (
+      host.includes('wikipedia.org') ||
+      host.includes('reuters.com') ||
+      host.includes('apnews.com') ||
+      host.includes('nature.com') ||
+      host.includes('science.org') ||
+      host.includes('developer.mozilla.org') ||
+      host.includes('github.com') ||
+      host.includes('python.org') ||
+      host.includes('typescriptlang.org')
+    ) {
+      return 'reputable_news_or_docs';
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return 'general_web';
+}
+
 export async function runInternetResearch(params: {
   query: string;
   urls?: string[];
@@ -376,6 +410,7 @@ export async function runInternetResearch(params: {
 }): Promise<{
   reportMarkdown: string;
   sources: GroundingSource[];
+  subtopics?: string[];
 }> {
   const safeUrls: string[] = [];
   for (const raw of params.urls || []) {
@@ -399,7 +434,7 @@ export async function runInternetResearch(params: {
     level === 'quick'
       ? 'Deliver a concise, verified executive brief with key facts and cited sources.'
       : level === 'deep'
-        ? 'Conduct an exhaustive deep research synthesis: cross-compare multiple sources, detail edge cases, surface quantitative figures, explicitly separate verified facts from unverified claims, and list open questions.'
+        ? 'Conduct an exhaustive deep research synthesis: break down into 3-5 clear subtopics, cross-compare multiple sources, highlight any conflicting claims across sources, detail edge cases, surface quantitative figures, explicitly separate verified facts from uncertain claims, and list open questions.'
         : 'Deliver a balanced research report with Overview, Verified Findings, Fact Comparison, and Open Questions.';
 
   const prompt = `Conduct internet research (${level.toUpperCase()} level) on: "${params.query}"
@@ -407,7 +442,7 @@ ${safeUrls.length > 0 ? `Also inspect these specific URLs: ${safeUrls.join(', ')
 Requirements:
 - ${depthGuidance}
 - Never claim a webpage was accessed unless it was retrieved via Google Search or URL Context.
-- Distinguish clearly between **Verified Facts (backed by retrieved sources)** and **Uncertain / Unverified Claims**.
+- Distinguish clearly between **Verified Facts (backed by retrieved sources)** and **Conflicting / Unverified Claims**.
 - Preferred language: ${params.language || 'English'}.`;
 
   const response = await ai.models.generateContent({
@@ -430,12 +465,21 @@ Requirements:
       sources.push({
         uri: web.uri,
         title: web.title || web.uri,
+        reliabilityTier: classifyDomainReliability(web.uri),
       });
     }
   }
 
+  const reportMarkdown = response.text || 'No research output returned.';
+  const subtopics = Array.from(reportMarkdown.matchAll(/^#{2,3}\s+(.+)$/gm))
+    .map((m) => m[1].replace(/\*\*/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 6);
+
   return {
-    reportMarkdown: response.text || 'No research output returned.',
+    reportMarkdown,
     sources,
+    subtopics: subtopics.length > 0 ? subtopics : undefined,
   };
 }
+
