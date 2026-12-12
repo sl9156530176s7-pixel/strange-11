@@ -4,6 +4,7 @@ import type {
   VoiceDescriptor,
   VoiceProfileDescriptor,
   VoiceProfileId,
+  VoiceStyleDescriptor,
   VoiceStyleId,
   VoiceUsageStats,
 } from '../../src/types/strange.ts';
@@ -24,43 +25,110 @@ export const SUPPORTED_GEMINI_VOICES: ReadonlyArray<{
   {
     id: 'Zephyr',
     name: 'Zephyr',
-    genderLabel: 'Balanced Mid-Range',
+    genderLabel: 'Balanced / Adaptable',
     toneSummary: 'Composed, warm, executive-assistant poise and articulate cadence',
   },
   {
     id: 'Charon',
     name: 'Charon',
-    genderLabel: 'Deep Baritone',
-    toneSummary: 'Authoritative, grounded, resonant boardroom clarity',
+    genderLabel: 'Man · Deep Baritone',
+    toneSummary: 'Authoritative, grounded, mature male boardroom & documentary clarity',
   },
   {
     id: 'Kore',
     name: 'Kore',
-    genderLabel: 'Warm & Expressive',
-    toneSummary: 'Natural conversational warmth with crisp syllable articulation',
+    genderLabel: 'Woman · Warm & Expressive',
+    toneSummary: 'Graceful, natural feminine warmth with crisp syllable articulation',
   },
   {
     id: 'Puck',
     name: 'Puck',
-    genderLabel: 'Bright & Energetic',
-    toneSummary: 'Upbeat, crisp, dynamic delivery suited for active briefings',
+    genderLabel: 'Bright / Youthful',
+    toneSummary: 'Upbeat, crisp, dynamic delivery suited for energetic and youthful personas',
   },
   {
     id: 'Fenrir',
     name: 'Fenrir',
-    genderLabel: 'Direct & Neutral',
-    toneSummary: 'Clean, technical, concise informational focus',
+    genderLabel: 'Man · Direct & Focused',
+    toneSummary: 'Clean, technical, steady male conversational & analytical focus',
+  },
+];
+
+export const VOICE_STYLES: VoiceStyleDescriptor[] = [
+  {
+    id: 'expressive',
+    label: 'Expressive (Executive Default)',
+    description: 'Warm, expressive, articulate executive delivery with natural emphasis',
+  },
+  {
+    id: 'composed',
+    label: 'Composed & Calm',
+    description: 'Steady, soothing, measured and unhurried presence',
+  },
+  {
+    id: 'conversational',
+    label: 'Conversational & Friendly',
+    description: 'Natural everyday chat flow with relaxed, human inflection',
+  },
+  {
+    id: 'analytical',
+    label: 'Analytical & Crisp',
+    description: 'Sharp, structured, precise articulation for technical briefings',
+  },
+  {
+    id: 'energetic',
+    label: 'Energetic & Dynamic',
+    description: 'Upbeat, vibrant, enthusiastic delivery with lively pacing',
+  },
+  {
+    id: 'storyteller',
+    label: 'Storyteller & Narrative',
+    description: 'Captivating, expressive narrative pacing with vivid tonal shifts',
+  },
+  {
+    id: 'cinematic',
+    label: 'Cinematic & Dramatic',
+    description: 'Deep dramatic gravitas and resonant trailer-grade emphasis',
+  },
+  {
+    id: 'whisper_soft',
+    label: 'Soft & Gentle',
+    description: 'Quiet, intimate, breathy-soft comforting voice delivery',
+  },
+  {
+    id: 'cheerful',
+    label: 'Cheerful & Bright',
+    description: 'Smiling, joyful, lighthearted warmth and uplifting energy',
+  },
+  {
+    id: 'news_anchor',
+    label: 'News Anchor & Broadcast',
+    description: 'Studio-grade broadcast precision, balanced stress, crisp diction',
+  },
+  {
+    id: 'motivational',
+    label: 'Motivational & Inspiring',
+    description: 'Uplifting, empowering confidence and inspiring keynote cadence',
+  },
+  {
+    id: 'poetic',
+    label: 'Poetic & Melodic',
+    description: 'Lyrical, graceful rhythm with gentle melodic flow',
   },
 ];
 
 export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
+  // Executive & Accent Profiles (Original 9 preserved)
   {
     id: 'executive',
     label: 'Executive',
     subtitle: 'Indian English · Expressive & Composed',
+    category: 'executive',
+    personaTag: 'Executive',
     mappedVoiceId: 'Zephyr',
     defaultAccent: 'en-IN',
     defaultStyle: 'expressive',
+    defaultPitch: 1.0,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction: DEFAULT_EXECUTIVE_INSTRUCTION,
   },
@@ -68,9 +136,12 @@ export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
     id: 'professional',
     label: 'Professional',
     subtitle: 'Crisp corporate clarity & poise',
+    category: 'executive',
+    personaTag: 'Corporate',
     mappedVoiceId: 'Charon',
     defaultAccent: 'en-IN',
     defaultStyle: 'composed',
+    defaultPitch: 0.98,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction:
       'Speak with polished professional poise, steady pacing, clear emphasis on key terms, and respectful authority.',
@@ -79,9 +150,12 @@ export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
     id: 'british',
     label: 'British English',
     subtitle: 'Refined UK articulation preference',
+    category: 'executive',
+    personaTag: 'UK Accent',
     mappedVoiceId: 'Zephyr',
     defaultAccent: 'en-GB',
     defaultStyle: 'composed',
+    defaultPitch: 1.0,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction:
       'Speak in natural, refined British English with crisp consonant precision, poised cadence, and understated elegance.',
@@ -90,9 +164,12 @@ export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
     id: 'american',
     label: 'American English',
     subtitle: 'Warm General US conversational tone',
+    category: 'executive',
+    personaTag: 'US Accent',
     mappedVoiceId: 'Kore',
     defaultAccent: 'en-US',
     defaultStyle: 'conversational',
+    defaultPitch: 1.0,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction:
       'Speak in natural General American English with warm, clear, approachable conversational flow.',
@@ -101,9 +178,12 @@ export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
     id: 'indian',
     label: 'Indian English',
     subtitle: 'Natural en-IN cadence & articulation',
+    category: 'executive',
+    personaTag: 'IN Accent',
     mappedVoiceId: 'Kore',
     defaultAccent: 'en-IN',
     defaultStyle: 'expressive',
+    defaultPitch: 1.0,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction:
       'Speak in natural, warm Indian English with authentic regional rhythm, clear syllable enunciation, and poised intelligence.',
@@ -112,9 +192,12 @@ export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
     id: 'calm',
     label: 'Calm',
     subtitle: 'Unhurried, reassuring & steady',
+    category: 'executive',
+    personaTag: 'Calm',
     mappedVoiceId: 'Zephyr',
     defaultAccent: 'en-IN',
     defaultStyle: 'composed',
+    defaultPitch: 1.0,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction:
       'Speak gently and calmly with unhurried phrasing, smooth natural pauses, and steady reassuring warmth.',
@@ -123,20 +206,26 @@ export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
     id: 'deep',
     label: 'Deep',
     subtitle: 'Grounded resonant baritone presence',
+    category: 'man',
+    personaTag: 'Man · Deep',
     mappedVoiceId: 'Charon',
     defaultAccent: 'en-IN',
     defaultStyle: 'analytical',
+    defaultPitch: 0.9,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction:
-      'Speak with a deep, rich, measured baritone presence, deliberate pacing, and commanding clarity.',
+      'Speak with a deep, rich, measured male baritone presence, deliberate pacing, and commanding clarity.',
   },
   {
     id: 'energetic',
     label: 'Energetic',
     subtitle: 'Upbeat, crisp & engaging',
+    category: 'executive',
+    personaTag: 'Upbeat',
     mappedVoiceId: 'Puck',
     defaultAccent: 'en-IN',
     defaultStyle: 'energetic',
+    defaultPitch: 1.05,
     recommendedModel: 'gemini-3.8-flash-tts',
     instruction:
       'Speak with lively, bright, engaging enthusiasm and crisp clarity while staying articulate and intelligent.',
@@ -145,12 +234,147 @@ export const VOICE_PROFILES: VoiceProfileDescriptor[] = [
     id: 'neutral',
     label: 'Neutral',
     subtitle: 'Balanced, factual & direct',
+    category: 'executive',
+    personaTag: 'Neutral',
     mappedVoiceId: 'Fenrir',
     defaultAccent: 'neutral',
     defaultStyle: 'analytical',
+    defaultPitch: 1.0,
     recommendedModel: 'gemini-3.8-flash-lite-tts',
     instruction:
       'Speak in a clean, neutral, balanced informational voice without vocal dramatization.',
+  },
+
+  // Dedicated Man Voices (Gemini Flash TTS Voice Design + Verified Prebuilt Anchors)
+  {
+    id: 'man_executive',
+    label: 'Gentleman Executive',
+    subtitle: 'Mature, confident male executive delivery',
+    category: 'man',
+    personaTag: 'Man',
+    mappedVoiceId: 'Charon',
+    defaultAccent: 'en-IN',
+    defaultStyle: 'expressive',
+    defaultPitch: 0.92,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Adult man, warm low-baritone register, confident Indian-English executive tone, poised, clear, calm authority and natural human pacing.',
+  },
+  {
+    id: 'man_warm',
+    label: 'Warm Male Companion',
+    subtitle: 'Friendly, relaxed male conversationalist',
+    category: 'man',
+    personaTag: 'Man',
+    mappedVoiceId: 'Fenrir',
+    defaultAccent: 'en-IN',
+    defaultStyle: 'conversational',
+    defaultPitch: 0.96,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Adult man in his late twenties, warm friendly tenor-baritone voice, relaxed natural smile in speech, helpful conversational companion.',
+  },
+  {
+    id: 'man_cinematic',
+    label: 'Cinematic Male Narrator',
+    subtitle: 'Dramatic bass-baritone documentary voice',
+    category: 'man',
+    personaTag: 'Man · Bass',
+    mappedVoiceId: 'Charon',
+    defaultAccent: 'en-US',
+    defaultStyle: 'cinematic',
+    defaultPitch: 0.85,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Deep resonant adult male voice, rich bass-baritone timbre, cinematic documentary narrator pacing, commanding gravitas and crisp pauses.',
+  },
+
+  // Dedicated Woman Voices
+  {
+    id: 'woman_graceful',
+    label: 'Graceful Woman',
+    subtitle: 'Poised, articulate feminine executive voice',
+    category: 'woman',
+    personaTag: 'Woman',
+    mappedVoiceId: 'Kore',
+    defaultAccent: 'en-IN',
+    defaultStyle: 'expressive',
+    defaultPitch: 1.04,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Adult woman, graceful warm mezzo-soprano register, articulate Indian-English executive warmth, confident, empathetic and refined.',
+  },
+  {
+    id: 'woman_warm',
+    label: 'Warm Female Mentor',
+    subtitle: 'Soothing, caring, gentle feminine tone',
+    category: 'woman',
+    personaTag: 'Woman',
+    mappedVoiceId: 'Zephyr',
+    defaultAccent: 'en-IN',
+    defaultStyle: 'whisper_soft',
+    defaultPitch: 1.06,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Caring adult woman, soft gentle melodic voice, unhurried reassuring tone, warm breath control and natural emotional warmth.',
+  },
+  {
+    id: 'woman_anchor',
+    label: 'Studio Woman Anchor',
+    subtitle: 'Crisp, intelligent broadcast presenter',
+    category: 'woman',
+    personaTag: 'Woman · Pro',
+    mappedVoiceId: 'Kore',
+    defaultAccent: 'en-GB',
+    defaultStyle: 'news_anchor',
+    defaultPitch: 1.02,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Confident adult woman broadcast journalist, clear crisp studio articulation, sharp rhythm, authoritative and polished delivery.',
+  },
+
+  // Dedicated Girl / Youthful Voices
+  {
+    id: 'girl_bright',
+    label: 'Bright Young Girl',
+    subtitle: 'Cheerful, lively & expressive youthful voice',
+    category: 'girl',
+    personaTag: 'Girl',
+    mappedVoiceId: 'Kore',
+    defaultAccent: 'en-IN',
+    defaultStyle: 'cheerful',
+    defaultPitch: 1.15,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Youthful young woman / teenage girl timbre, bright cheerful clear soprano pitch, curious, lively smile and upbeat expressive energy.',
+  },
+  {
+    id: 'girl_sweet',
+    label: 'Soft Sweet Girl',
+    subtitle: 'Gentle, airy & melodic youthful voice',
+    category: 'girl',
+    personaTag: 'Girl · Soft',
+    mappedVoiceId: 'Zephyr',
+    defaultAccent: 'en-IN',
+    defaultStyle: 'poetic',
+    defaultPitch: 1.18,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Soft-spoken young girl voice, light sweet delicate higher-register timbre, gentle melodic phrasing and warm friendliness.',
+  },
+  {
+    id: 'girl_storyteller',
+    label: 'Anime / Story Girl',
+    subtitle: 'Dynamic, animated & vivid character voice',
+    category: 'girl',
+    personaTag: 'Girl · Story',
+    mappedVoiceId: 'Puck',
+    defaultAccent: 'en-US',
+    defaultStyle: 'storyteller',
+    defaultPitch: 1.16,
+    recommendedModel: 'gemini-3.8-flash-tts',
+    instruction:
+      'Voice Design: Expressive youthful girl narrator, animated dynamic pitch contours, enthusiastic character storytelling warmth and crisp diction.',
   },
 ];
 
@@ -226,7 +450,11 @@ export function buildSpeechStyleDirective(params: {
   pitch?: number;
   pronunciationHints?: string;
   customStyle?: string;
-}): { styleMetadata: string; normalizedTextPrefix?: string; modelId: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts' } {
+}): {
+  styleMetadata: string;
+  normalizedTextPrefix?: string;
+  modelId: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts';
+} {
   const profile =
     VOICE_PROFILES.find((p) => p.id === params.profileId) || VOICE_PROFILES[0];
 
@@ -236,6 +464,10 @@ export function buildSpeechStyleDirective(params: {
     'en-US': 'natural General American English',
     'hi-IN': 'natural Hindi',
     'mr-IN': 'natural Marathi',
+    'es-ES': 'natural Spanish',
+    'fr-FR': 'natural French',
+    'de-DE': 'natural German',
+    'ja-JP': 'natural Japanese',
     neutral: 'clear international English',
   };
 
@@ -245,6 +477,13 @@ export function buildSpeechStyleDirective(params: {
     conversational: 'friendly, natural conversational cadence',
     analytical: 'crisp, precise, structured informational articulation',
     energetic: 'upbeat, vibrant, dynamic and engaging delivery',
+    storyteller: 'vivid, captivating narrative storytelling cadence with rich expression',
+    cinematic: 'deep dramatic cinematic gravity with deliberate impactful pauses',
+    whisper_soft: 'soft, gentle, comforting intimate vocal texture',
+    cheerful: 'bright, joyful, smiling upbeat lighthearted inflection',
+    news_anchor: 'crisp broadcast news presenter clarity and balanced studio projection',
+    motivational: 'inspiring, uplifting, confident keynote energy',
+    poetic: 'graceful, lyrical, melodic cadence with smooth flow',
   };
 
   const langLabel =
@@ -252,7 +491,8 @@ export function buildSpeechStyleDirective(params: {
     accentLabels[params.language || 'en-IN'] ||
     'professional Indian English';
 
-  const styleCue = styleLabels[params.style || profile.defaultStyle] || styleLabels.expressive;
+  const activeStyle = params.style || profile.defaultStyle;
+  const styleCue = styleLabels[activeStyle] || styleLabels.expressive;
   const speed = typeof params.speed === 'number' ? params.speed : 1.0;
   const paceCue =
     speed <= 0.85
@@ -261,29 +501,50 @@ export function buildSpeechStyleDirective(params: {
         ? 'brisk crisp pace'
         : 'moderate conversational pacing';
 
-  const pitch = typeof params.pitch === 'number' ? params.pitch : 1.0;
+  const pitch = typeof params.pitch === 'number' ? params.pitch : (profile.defaultPitch ?? 1.0);
   const pitchCue =
-    pitch <= 0.9
-      ? 'slightly deeper resonant register'
-      : pitch >= 1.1
-        ? 'slightly brighter clear register'
-        : '';
+    pitch <= 0.88
+      ? 'deep rich lower vocal register'
+      : pitch <= 0.95
+        ? 'slightly deeper warm register'
+        : pitch >= 1.12
+          ? 'bright youthful higher vocal register'
+          : pitch >= 1.04
+            ? 'lightly lifted clear register'
+            : '';
 
-  const parts = [
-    params.customStyle?.trim() || profile.instruction,
-    `Target delivery: ${langLabel}, ${styleCue}, ${paceCue}.`,
-  ];
+  const parts = [profile.instruction];
+  if (params.customStyle?.trim()) {
+    parts.push(`Custom direction: ${params.customStyle.trim().slice(0, 260)}.`);
+  }
+  parts.push(`Target delivery: ${langLabel}, ${styleCue}, ${paceCue}.`);
   if (pitchCue) parts.push(`Vocal register preference: ${pitchCue}.`);
   if (params.pronunciationHints?.trim()) {
     parts.push(`Pronunciation guidance: ${params.pronunciationHints.trim().slice(0, 300)}.`);
   }
 
+  const needsFlashVoiceDesign =
+    profile.recommendedModel === 'gemini-3.8-flash-tts' ||
+    Boolean(params.customStyle?.trim()) ||
+    [
+      'expressive',
+      'energetic',
+      'storyteller',
+      'cinematic',
+      'whisper_soft',
+      'cheerful',
+      'news_anchor',
+      'motivational',
+      'poetic',
+    ].includes(activeStyle);
+
   return {
     styleMetadata: parts.join(' '),
-    modelId:
-      params.style === 'expressive' || params.style === 'energetic'
-        ? profile.recommendedModel
-        : 'gemini-3.8-flash-lite-tts',
+    modelId: needsFlashVoiceDesign
+      ? profile.recommendedModel === 'gemini-3.8-flash-lite-tts' && !params.customStyle?.trim() && activeStyle === 'expressive'
+        ? 'gemini-3.8-flash-lite-tts'
+        : 'gemini-3.8-flash-tts'
+      : 'gemini-3.8-flash-lite-tts',
   };
 }
 
@@ -323,7 +584,7 @@ export function getVoiceCatalog(): VoiceCatalogPayload {
     return {
       ...v,
       accentSupportNote:
-        'Prebuilt Gemini voice; Indian/British/American accent nuance is guided via speech-style directives',
+        'Verified Gemini prebuilt voice; Man/Woman/Girl personas & accents are guided via Flash TTS Voice Design directives',
       selectable: configured,
       verified: configured && Boolean(state?.verified),
       lastTestedAt: state?.lastTestedAt ?? null,
@@ -340,6 +601,7 @@ export function getVoiceCatalog(): VoiceCatalogPayload {
     previewText: DEFAULT_VOICE_PREVIEW_TEXT,
     voices,
     profiles: VOICE_PROFILES,
+    styles: VOICE_STYLES,
     usage: {
       ...usageStats,
       verifiedConnected: configured && usageStats.verifiedConnected,

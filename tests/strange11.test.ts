@@ -240,12 +240,16 @@ import {
   getVoiceCatalog,
 } from '../server/ai/voiceCatalog.ts';
 
-test('Voice Studio: Executive defaults, 9 voice profiles & pronunciation normalization', () => {
+test('Voice Studio: Executive defaults, Man/Woman/Girl profiles, 12 styles & pronunciation normalization', () => {
   const catalog = getVoiceCatalog();
-  assert.equal(catalog.profiles.length, 9);
+  assert.equal(catalog.profiles.length, 18);
+  assert.equal(catalog.styles.length, 12);
   assert.equal(catalog.profiles[0].id, 'executive');
   assert.equal(catalog.profiles[0].defaultAccent, 'en-IN');
   assert.equal(catalog.profiles[0].defaultStyle, 'expressive');
+  assert.ok(catalog.profiles.some((p) => p.category === 'man'));
+  assert.ok(catalog.profiles.some((p) => p.category === 'woman'));
+  assert.ok(catalog.profiles.some((p) => p.category === 'girl'));
   assert.equal(catalog.voices.length, 5);
   assert.equal(catalog.usage.verifiedConnected, false);
 
@@ -260,6 +264,19 @@ test('Voice Studio: Executive defaults, 9 voice profiles & pronunciation normali
   });
   assert.ok(directive.styleMetadata.includes('Indian English'));
   assert.ok(directive.styleMetadata.includes('expressive'));
+
+  const girlDirective = buildSpeechStyleDirective({
+    profileId: 'girl_bright',
+    language: 'en-IN',
+    accent: 'en-IN',
+    style: 'cheerful',
+    customStyle: 'Lively curious tone',
+    speed: 1.0,
+    pitch: 1.15,
+  });
+  assert.equal(girlDirective.modelId, 'gemini-3.8-flash-tts');
+  assert.ok(girlDirective.styleMetadata.includes('Lively curious tone'));
+  assert.ok(girlDirective.styleMetadata.includes('bright youthful higher vocal register'));
 
   const normalized = applyPronunciationNormalization(
     'Hello from STRANGE 11 via API.',
@@ -302,10 +319,11 @@ test('Voice Studio API: enforces auth, guest session scoping, input validation &
   });
   assert.equal(blockedProfile.status, 401);
 
-  // Catalog endpoint returns honest status
+  // Catalog endpoint returns honest status with 18 profiles & 12 styles
   const catalogResp = await api('/api/ai/voice/catalog');
   assert.equal(catalogResp.status, 200);
-  assert.equal(catalogResp.json.profiles.length, 9);
+  assert.equal(catalogResp.json.profiles.length, 18);
+  assert.equal(catalogResp.json.styles.length, 12);
 
   // Invalid voice ID rejected with 400 when Gemini is configured, or 503 when key missing
   const badVoice = await api('/api/ai/tts', {

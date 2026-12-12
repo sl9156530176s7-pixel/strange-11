@@ -417,6 +417,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceLanguage: 'en-IN',
   voiceAccent: 'en-IN',
   voiceStyle: 'expressive',
+  voiceCustomStyle: '',
   voiceSpeed: 1.0,
   voicePitch: 1.0,
   voiceVolume: 1.0,

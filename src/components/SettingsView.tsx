@@ -454,7 +454,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Voice Persona (Gemini ID)
@@ -468,11 +468,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-xs"
               >
-                <option value="Zephyr">Zephyr (Executive Default)</option>
-                <option value="Charon">Charon (Deep)</option>
-                <option value="Kore">Kore (Warm)</option>
-                <option value="Puck">Puck (Energetic)</option>
-                <option value="Fenrir">Fenrir (Neutral)</option>
+                <option value="Zephyr">Zephyr (Balanced Executive)</option>
+                <option value="Charon">Charon (Man · Deep Baritone)</option>
+                <option value="Kore">Kore (Woman · Warm Expressive)</option>
+                <option value="Puck">Puck (Bright · Youthful)</option>
+                <option value="Fenrir">Fenrir (Man · Direct &amp; Steady)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Speaking Style
+              </label>
+              <select
+                value={settings.voiceStyle}
+                onChange={(e) =>
+                  onSettingsChange({
+                    voiceStyle: e.target.value as AppSettings['voiceStyle'],
+                  })
+                }
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060911] px-3 py-2 text-xs"
+              >
+                <option value="expressive">Expressive (Default)</option>
+                <option value="composed">Composed &amp; Calm</option>
+                <option value="conversational">Conversational</option>
+                <option value="analytical">Analytical &amp; Crisp</option>
+                <option value="energetic">Energetic</option>
+                <option value="storyteller">Storyteller</option>
+                <option value="cinematic">Cinematic</option>
+                <option value="whisper_soft">Soft &amp; Gentle</option>
+                <option value="cheerful">Cheerful &amp; Bright</option>
+                <option value="news_anchor">News Anchor</option>
+                <option value="motivational">Motivational</option>
+                <option value="poetic">Poetic &amp; Melodic</option>
               </select>
             </div>
             <div>

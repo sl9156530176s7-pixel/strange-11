@@ -31,15 +31,39 @@ import type {
   LanguageCode,
   ServiceCapabilities,
   VoiceCatalogPayload,
+  VoiceProfileCategory,
   VoiceProfileDescriptor,
-  VoiceProfileId,
   VoiceProviderId,
+  VoiceStyleDescriptor,
   VoiceStyleId,
 } from '../types/strange';
 import { StrangeCore } from './StrangeCore';
 
 const DEFAULT_PREVIEW_TEXT =
   'Good morning. I am STRANGE 11, your personal AI assistant. All systems are ready. How may I assist you today?';
+
+const FALLBACK_VOICE_STYLES: VoiceStyleDescriptor[] = [
+  { id: 'expressive', label: 'Expressive (Executive Default)', description: 'Warm executive delivery' },
+  { id: 'composed', label: 'Composed & Calm', description: 'Steady, soothing presence' },
+  { id: 'conversational', label: 'Conversational & Friendly', description: 'Relaxed everyday chat flow' },
+  { id: 'analytical', label: 'Analytical & Crisp', description: 'Structured technical clarity' },
+  { id: 'energetic', label: 'Energetic & Dynamic', description: 'Upbeat, vibrant enthusiasm' },
+  { id: 'storyteller', label: 'Storyteller & Narrative', description: 'Captivating vivid narration' },
+  { id: 'cinematic', label: 'Cinematic & Dramatic', description: 'Deep dramatic gravitas' },
+  { id: 'whisper_soft', label: 'Soft & Gentle', description: 'Quiet, comforting warmth' },
+  { id: 'cheerful', label: 'Cheerful & Bright', description: 'Joyful, lighthearted energy' },
+  { id: 'news_anchor', label: 'News Anchor & Broadcast', description: 'Crisp studio broadcast poise' },
+  { id: 'motivational', label: 'Motivational & Inspiring', description: 'Empowering keynote confidence' },
+  { id: 'poetic', label: 'Poetic & Melodic', description: 'Graceful lyrical rhythm' },
+];
+
+const CUSTOM_STYLE_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
+  { label: 'Warm Girl Storyteller', value: 'Sweet, expressive young girl voice with bright curiosity and gentle smile' },
+  { label: 'Confident Man Anchor', value: 'Mature adult man, crisp authoritative baritone broadcast delivery' },
+  { label: 'Calm Woman Mentor', value: 'Warm caring adult woman, soothing melodic tone and patient rhythm' },
+  { label: 'Dramatic Trailer', value: 'Deep cinematic voice, slow deliberate pauses, dramatic trailer gravitas' },
+  { label: 'Soft Whisper', value: 'Very gentle, quiet, comforting close-mic soft voice' },
+];
 
 interface VoiceWorkspaceProps {
   settings: AppSettings;
@@ -133,6 +157,7 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
   const [interimText, setInterimText] = useState('');
   const [draftTranscript, setDraftTranscript] = useState('');
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [profileCategory, setProfileCategory] = useState<'all' | VoiceProfileCategory>('all');
 
   const geminiConfigured = Boolean(
     voiceCatalog?.providerConfigured ?? capabilities?.ttsConfigured ?? capabilities?.geminiConfigured
@@ -164,6 +189,7 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
       voiceName: profile.mappedVoiceId,
       voiceAccent: profile.defaultAccent,
       voiceStyle: profile.defaultStyle,
+      voicePitch: profile.defaultPitch ?? 1.0,
     });
   };
 
@@ -181,6 +207,23 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
   };
 
   const activeProfile = voiceCatalog?.profiles.find((p) => p.id === settings.voiceProfileId);
+  const availableStyles = voiceCatalog?.styles?.length ? voiceCatalog.styles : FALLBACK_VOICE_STYLES;
+  const filteredProfiles = useMemo(() => {
+    const all = voiceCatalog?.profiles || [];
+    if (profileCategory === 'all') return all;
+    return all.filter((p) => p.category === profileCategory);
+  }, [voiceCatalog?.profiles, profileCategory]);
+
+  const categoryCounts = useMemo(() => {
+    const all = voiceCatalog?.profiles || [];
+    return {
+      all: all.length,
+      man: all.filter((p) => p.category === 'man').length,
+      woman: all.filter((p) => p.category === 'woman').length,
+      girl: all.filter((p) => p.category === 'girl').length,
+      executive: all.filter((p) => p.category === 'executive').length,
+    };
+  }, [voiceCatalog?.profiles]);
 
   return (
     <div className="h-full overflow-y-auto px-5 sm:px-8 py-6">
@@ -629,7 +672,9 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-slate-500 mb-1">Expressiveness &amp; Speaking Style</label>
+                <label className="block text-slate-500 mb-1">
+                  Expressiveness &amp; Speaking Style ({availableStyles.length} Options)
+                </label>
                 <select
                   value={settings.voiceStyle}
                   onChange={(e) =>
@@ -637,12 +682,48 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
                   }
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050912] px-2.5 py-2 text-slate-900 dark:text-slate-100"
                 >
-                  <option value="expressive">Expressive (Executive Assistant Default)</option>
-                  <option value="composed">Composed &amp; Calm</option>
-                  <option value="conversational">Conversational &amp; Warm</option>
-                  <option value="analytical">Analytical &amp; Crisp</option>
-                  <option value="energetic">Energetic &amp; Dynamic</option>
+                  {availableStyles.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.label} — {st.description}
+                    </option>
+                  ))}
                 </select>
+              </div>
+
+              <div className="sm:col-span-2 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-slate-500">
+                    Custom Voice Style / Persona Direction (Gemini Flash Voice Design)
+                  </label>
+                  {settings.voiceCustomStyle && (
+                    <button
+                      type="button"
+                      onClick={() => onSettingsChange({ voiceCustomStyle: '' })}
+                      className="text-[10px] text-cyan-500 hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={settings.voiceCustomStyle || ''}
+                  onChange={(e) => onSettingsChange({ voiceCustomStyle: e.target.value })}
+                  placeholder="e.g. Warm young girl voice, dramatic storyteller, deep calm man..."
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050912] px-2.5 py-1.5 text-slate-900 dark:text-slate-100"
+                />
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {CUSTOM_STYLE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => onSettingsChange({ voiceCustomStyle: preset.value })}
+                      className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-[#050912] px-2 py-0.5 text-[10px] text-slate-600 dark:text-slate-300 hover:border-cyan-500/45 hover:text-cyan-400 transition-colors"
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -752,15 +833,15 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* 9-Profile Voice Library */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#080D18] p-5 space-y-4">
+        {/* Categorized Voice Library: Man, Woman, Girl, Executive & Accents */}
+        <section className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800/80 glass-hud p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                Voice Library &amp; Executive Profiles
+                Voice Library — Man, Woman, Girl &amp; Executive Personas
               </h3>
               <p className="text-xs text-slate-500">
-                Each profile maps to a verified Gemini voice ID ({geminiConfigured ? 'selectable' : 'unavailable without GEMINI_API_KEY'}). Accent preference applies via expressive delivery cues on Gemini TTS.
+                Each profile pairs a verified Gemini voice ID with custom Voice Design cadence &amp; pitch directives ({geminiConfigured ? 'ready' : 'unavailable without GEMINI_API_KEY'}).
               </p>
             </div>
             {voiceCatalog?.usage && (
@@ -771,8 +852,34 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
             )}
           </div>
 
+          {/* Voice Persona Category Tabs */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'all', label: `All Voices (${categoryCounts.all})` },
+                { id: 'man', label: `Man (${categoryCounts.man})` },
+                { id: 'woman', label: `Woman (${categoryCounts.woman})` },
+                { id: 'girl', label: `Girl (${categoryCounts.girl})` },
+                { id: 'executive', label: `Executive & Accents (${categoryCounts.executive})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setProfileCategory(tab.id)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  profileCategory === tab.id
+                    ? 'border-blue-500 bg-blue-600/15 text-blue-600 dark:text-cyan-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#050912] text-slate-600 dark:text-slate-400 hover:border-cyan-500/40'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {(voiceCatalog?.profiles || []).map((profile) => {
+            {filteredProfiles.map((profile) => {
               const selected = settings.voiceProfileId === profile.id;
               const disabled = settings.voiceProvider === 'gemini' && !geminiConfigured;
               const voiceInfo = voiceCatalog?.voices.find((v) => v.id === profile.mappedVoiceId);
@@ -794,17 +901,22 @@ export const VoiceWorkspace: React.FC<VoiceWorkspaceProps> = ({
                     <span className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                       {profile.label}
                     </span>
-                    <span
-                      className={`font-mono text-[10px] uppercase px-1.5 py-0.5 rounded border ${
-                        disabled
-                          ? 'border-slate-700 text-slate-500'
-                          : verified
-                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                            : 'border-blue-500/35 bg-blue-500/10 text-cyan-400'
-                      }`}
-                    >
-                      {disabled ? 'Unavailable' : verified ? 'Verified' : profile.mappedVoiceId}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded border border-slate-300/70 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                        {profile.personaTag}
+                      </span>
+                      <span
+                        className={`font-mono text-[10px] uppercase px-1.5 py-0.5 rounded border ${
+                          disabled
+                            ? 'border-slate-700 text-slate-500'
+                            : verified
+                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                              : 'border-blue-500/35 bg-blue-500/10 text-cyan-400'
+                        }`}
+                      >
+                        {disabled ? 'Unavailable' : verified ? 'Verified' : profile.mappedVoiceId}
+                      </span>
+                    </div>
                   </div>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {profile.subtitle}

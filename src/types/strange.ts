@@ -310,6 +310,8 @@ export interface ReminderItem {
 
 export type GeminiVoiceId = 'Zephyr' | 'Charon' | 'Kore' | 'Puck' | 'Fenrir';
 export type VoiceProviderId = 'gemini' | 'browser';
+export type VoiceProfileCategory = 'executive' | 'man' | 'woman' | 'girl';
+
 export type VoiceProfileId =
   | 'executive'
   | 'professional'
@@ -319,13 +321,36 @@ export type VoiceProfileId =
   | 'calm'
   | 'deep'
   | 'energetic'
-  | 'neutral';
+  | 'neutral'
+  | 'man_executive'
+  | 'man_warm'
+  | 'man_cinematic'
+  | 'woman_graceful'
+  | 'woman_warm'
+  | 'woman_anchor'
+  | 'girl_bright'
+  | 'girl_sweet'
+  | 'girl_storyteller';
+
 export type VoiceStyleId =
   | 'expressive'
   | 'composed'
   | 'conversational'
   | 'analytical'
-  | 'energetic';
+  | 'energetic'
+  | 'storyteller'
+  | 'cinematic'
+  | 'whisper_soft'
+  | 'cheerful'
+  | 'news_anchor'
+  | 'motivational'
+  | 'poetic';
+
+export interface VoiceStyleDescriptor {
+  id: VoiceStyleId;
+  label: string;
+  description: string;
+}
 
 export interface VoiceDescriptor {
   id: GeminiVoiceId;
@@ -344,9 +369,12 @@ export interface VoiceProfileDescriptor {
   id: VoiceProfileId;
   label: string;
   subtitle: string;
+  category: VoiceProfileCategory;
+  personaTag: string;
   mappedVoiceId: GeminiVoiceId;
   defaultAccent: string;
   defaultStyle: VoiceStyleId;
+  defaultPitch?: number;
   recommendedModel: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts';
   instruction: string;
 }
@@ -371,6 +399,7 @@ export interface VoiceCatalogPayload {
   previewText: string;
   voices: VoiceDescriptor[];
   profiles: VoiceProfileDescriptor[];
+  styles: VoiceStyleDescriptor[];
   usage: VoiceUsageStats;
 }
 
@@ -390,6 +419,7 @@ export interface AppSettings {
   voiceLanguage: string;
   voiceAccent: string;
   voiceStyle: VoiceStyleId;
+  voiceCustomStyle?: string;
   voiceSpeed: number;
   voicePitch: number;
   voiceVolume: number;

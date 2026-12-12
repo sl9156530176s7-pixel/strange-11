@@ -22,6 +22,7 @@ interface UseVoiceEngineOptions {
   voiceLanguage: string;
   voiceAccent: string;
   voiceStyle: VoiceStyleId;
+  voiceCustomStyle?: string;
   voiceSpeed: number;
   voicePitch: number;
   voiceVolume: number;
@@ -494,6 +495,7 @@ export function useVoiceEngine(options: UseVoiceEngineOptions) {
               language: cur.voiceLanguage,
               accent: cur.voiceAccent,
               style: cur.voiceStyle,
+              customStyle: cur.voiceCustomStyle,
               speed: cur.voiceSpeed,
               pitch: cur.voicePitch,
               pronunciationHints: cur.voicePronunciationHints,
@@ -606,6 +608,7 @@ export function useVoiceEngine(options: UseVoiceEngineOptions) {
               language: cur.voiceLanguage,
               accent: cur.voiceAccent,
               style: cur.voiceStyle,
+              customStyle: cur.voiceCustomStyle,
               speed: cur.voiceSpeed,
               pitch: cur.voicePitch,
               pronunciationHints: cur.voicePronunciationHints,
