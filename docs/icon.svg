@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#0D1E3A" />
+      <stop offset="55%" stop-color="#070B16" />
+      <stop offset="100%" stop-color="#03060E" />
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+    <linearGradient id="coreGrad" x1="20%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="45%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+  <circle cx="256" cy="256" r="184" fill="none" stroke="url(#ringGrad)" stroke-width="6" stroke-opacity="0.7" />
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#22D3EE" stroke-width="3" stroke-dasharray="18 14" stroke-opacity="0.6" />
+  <polygon points="256,128 366,192 366,320 256,384 146,320 146,192" fill="#061226" fill-opacity="0.85" stroke="url(#ringGrad)" stroke-width="5" />
+  <circle cx="256" cy="256" r="64" fill="url(#coreGrad)" fill-opacity="0.22" />
+  <text x="256" y="276" text-anchor="middle" fill="#E0F2FE" font-family="Outfit, system-ui, sans-serif" font-size="92" font-weight="700" letter-spacing="6">S11</text>
+</svg>

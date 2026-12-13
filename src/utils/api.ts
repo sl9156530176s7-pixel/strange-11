@@ -1,8 +1,35 @@
-let inMemoryToken: string | null = null;
-let inMemoryOwnerToken: string | null = null;
+const SESSION_STORAGE_KEY = 'strange11_session_token_v1';
+const OWNER_STORAGE_KEY = 'strange11_owner_token_v1';
+
+function readSessionValue(key: string): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage.getItem(key);
+    }
+  } catch {
+    // ignore private browsing / storage errors
+  }
+  return null;
+}
+
+function writeSessionValue(key: string, value: string | null): void {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      if (value) window.sessionStorage.setItem(key, value);
+      else window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // ignore private browsing / storage errors
+  }
+}
+
+let inMemoryToken: string | null = readSessionValue(SESSION_STORAGE_KEY);
+let inMemoryOwnerToken: string | null = readSessionValue(OWNER_STORAGE_KEY);
+let pendingGuestSessionPromise: Promise<string | null> | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
+  writeSessionValue(SESSION_STORAGE_KEY, token);
 }
 
 export function getAuthToken(): string | null {
@@ -11,6 +38,7 @@ export function getAuthToken(): string | null {
 
 export function setOwnerToken(token: string | null): void {
   inMemoryOwnerToken = token;
+  writeSessionValue(OWNER_STORAGE_KEY, token);
 }
 
 export function getOwnerToken(): string | null {
@@ -27,7 +55,40 @@ export function resolveApiUrl(input: string): string {
   return `${API_BASE_URL}${normalizedPath}`;
 }
 
+async function ensureGuestSessionToken(): Promise<string | null> {
+  if (inMemoryToken) return inMemoryToken;
+  if (typeof window === 'undefined') return null;
+  if (pendingGuestSessionPromise) return pendingGuestSessionPromise;
+
+  pendingGuestSessionPromise = (async () => {
+    try {
+      const resp = await fetch(resolveApiUrl('/api/auth/guest-session'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!resp.ok) return null;
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return null;
+      const data = (await resp.json()) as { token?: string };
+      if (data.token && !inMemoryToken) {
+        setAuthToken(data.token);
+      }
+      return inMemoryToken;
+    } catch {
+      return null;
+    } finally {
+      pendingGuestSessionPromise = null;
+    }
+  })();
+
+  return pendingGuestSessionPromise;
+}
+
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  if (!inMemoryToken && !input.includes('/api/auth/')) {
+    await ensureGuestSessionToken();
+  }
+
   const headers = new Headers(init.headers);
   if (inMemoryToken) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);

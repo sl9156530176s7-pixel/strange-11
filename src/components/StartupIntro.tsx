@@ -281,18 +281,48 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
     };
   }, [disableMotion]);
 
-  // Evaluate real system statuses sequentially
+  // Evaluate real system statuses sequentially without restarting on async prop updates
   const stepDelay = disableMotion ? 40 : 180;
   const connectedCount = useMemo(() => models.filter((m) => m.connected).length, [models]);
+  const latestRef = useRef({
+    capabilities,
+    models,
+    connectedCount,
+    workspaceReady,
+    healthStatus,
+    dontShowAgain,
+    onComplete,
+    onDisableIntroFuture,
+  });
+  latestRef.current = {
+    capabilities,
+    models,
+    connectedCount,
+    workspaceReady,
+    healthStatus,
+    dontShowAgain,
+    onComplete,
+    onDisableIntroFuture,
+  };
 
   useEffect(() => {
     let cancelled = false;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const maxFailsafe = setTimeout(() => {
+      if (!cancelled) {
+        cancelled = true;
+        if (latestRef.current.dontShowAgain) latestRef.current.onDisableIntroFuture();
+        latestRef.current.onComplete();
+      }
+    }, 5500);
 
     const runChecks = async () => {
       await wait(stepDelay);
       if (cancelled) return;
-      const engineOk = Boolean(healthStatus?.geminiConfigured || capabilities?.geminiConfigured);
+      const snap1 = latestRef.current;
+      const engineOk = Boolean(
+        snap1.healthStatus?.geminiConfigured || snap1.capabilities?.geminiConfigured
+      );
       setChecks((prev) =>
         prev.map((c) =>
           c.id === 'engine'
@@ -309,17 +339,18 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
 
       await wait(stepDelay);
       if (cancelled) return;
-      const unconfigured = models.filter((m) => !m.connected).length;
+      const snap2 = latestRef.current;
+      const unconfigured = snap2.models.filter((m) => !m.connected).length;
       setChecks((prev) =>
         prev.map((c) =>
           c.id === 'models'
             ? {
                 ...c,
                 status:
-                  connectedCount > 0 ? (unconfigured > 0 ? 'limited' : 'ready') : 'unavailable',
+                  snap2.connectedCount > 0 ? (unconfigured > 0 ? 'limited' : 'ready') : 'unavailable',
                 detail:
-                  connectedCount > 0
-                    ? `${connectedCount} connected · ${unconfigured} optional unconfigured`
+                  snap2.connectedCount > 0
+                    ? `${snap2.connectedCount} connected · ${unconfigured} optional unconfigured`
                     : 'No model providers configured',
               }
             : c.id === 'voice'
@@ -330,9 +361,12 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
 
       await wait(stepDelay);
       if (cancelled) return;
+      const snap3 = latestRef.current;
       const hasMedia =
         typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
-      const voiceOk = Boolean(capabilities?.liveVoiceConfigured && capabilities?.ttsConfigured);
+      const voiceOk = Boolean(
+        snap3.capabilities?.liveVoiceConfigured && snap3.capabilities?.ttsConfigured
+      );
       setChecks((prev) =>
         prev.map((c) =>
           c.id === 'voice'
@@ -366,17 +400,18 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
 
       await wait(stepDelay);
       if (cancelled) return;
+      const snap4 = latestRef.current;
       const svcParts: string[] = [];
-      if (capabilities?.webSearchConfigured) svcParts.push('Web Grounding');
-      if (capabilities?.youtubeApiConfigured) svcParts.push('YouTube API');
+      if (snap4.capabilities?.webSearchConfigured) svcParts.push('Web Grounding');
+      if (snap4.capabilities?.youtubeApiConfigured) svcParts.push('YouTube API');
       else svcParts.push('YouTube Search Grounding');
-      if (!capabilities?.rasterImageConfigured) svcParts.push('Raster Image unconfigured');
+      if (!snap4.capabilities?.rasterImageConfigured) svcParts.push('Raster Image unconfigured');
       setChecks((prev) =>
         prev.map((c) =>
           c.id === 'services'
             ? {
                 ...c,
-                status: capabilities?.rasterImageConfigured ? 'ready' : 'limited',
+                status: snap4.capabilities?.rasterImageConfigured ? 'ready' : 'limited',
                 detail: svcParts.join(' · '),
               }
             : c.id === 'workspace'
@@ -387,13 +422,14 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
 
       await wait(stepDelay);
       if (cancelled) return;
+      const snap5 = latestRef.current;
       setChecks((prev) =>
         prev.map((c) =>
           c.id === 'workspace'
             ? {
                 ...c,
-                status: workspaceReady ? 'ready' : 'limited',
-                detail: workspaceReady ? 'Workspace synchronized' : 'Local workspace initialized',
+                status: snap5.workspaceReady ? 'ready' : 'limited',
+                detail: snap5.workspaceReady ? 'Workspace synchronized' : 'Local workspace initialized',
               }
             : c
         )
@@ -408,27 +444,18 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
       setPhase('exiting');
       await wait(disableMotion ? 60 : 340);
       if (!cancelled) {
-        if (dontShowAgain) onDisableIntroFuture();
-        onComplete();
+        clearTimeout(maxFailsafe);
+        if (latestRef.current.dontShowAgain) latestRef.current.onDisableIntroFuture();
+        latestRef.current.onComplete();
       }
     };
 
     void runChecks();
     return () => {
       cancelled = true;
+      clearTimeout(maxFailsafe);
     };
-  }, [
-    capabilities,
-    connectedCount,
-    disableMotion,
-    dontShowAgain,
-    healthStatus,
-    models,
-    onComplete,
-    onDisableIntroFuture,
-    stepDelay,
-    workspaceReady,
-  ]);
+  }, [disableMotion, stepDelay]);
 
   const completedSteps = checks.filter(
     (c) => c.status !== 'pending' && c.status !== 'checking'
@@ -448,7 +475,7 @@ export const StartupIntro: React.FC<StartupIntroProps> = ({
         scale: phase === 'exiting' && !disableMotion ? 1.03 : 1,
       }}
       transition={{ duration: disableMotion ? 0.05 : 0.34, ease: [0.16, 1, 0.3, 1] }}
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#02050B] text-slate-100 ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto py-14 bg-[#02050B] text-slate-100 ${
         phase === 'exiting' ? 'pointer-events-none' : ''
       }`}
     >

@@ -41,6 +41,7 @@ import { ImageStudioView } from './components/ImageStudioView';
 import { MemoryView } from './components/MemoryView';
 import { NameOnboardingModal } from './components/NameOnboardingModal';
 import { NeuralBackdrop } from './components/NeuralBackdrop';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ProjectWorkspaceView } from './components/ProjectWorkspaceView';
 import { ResearchView } from './components/ResearchView';
 import { SettingsView } from './components/SettingsView';
@@ -1049,7 +1050,7 @@ export default function App() {
         />
       )}
 
-      <div className="relative flex h-screen w-screen overflow-hidden bg-[#F6F8FC] dark:bg-[#03060E] text-slate-900 dark:text-slate-100">
+      <div className="relative flex h-[100dvh] w-full overflow-hidden bg-[#F6F8FC] dark:bg-[#03060E] text-slate-900 dark:text-slate-100">
         <NeuralBackdrop
           coreState={coreState}
           accentColor={settings.accentColor}
@@ -1241,13 +1242,14 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton compact />
               <button
                 type="button"
                 onClick={() => setCustomizeOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1220] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/50 hover:text-cyan-400 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1220] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/50 hover:text-cyan-400 transition-colors whitespace-nowrap"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Customize</span>
+                <span className="hidden sm:inline">Customize</span>
               </button>
               <button
                 type="button"
@@ -1255,10 +1257,10 @@ export default function App() {
                   setVoiceOverlayOpen(true);
                   void voice.startLiveSession();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 transition-colors whitespace-nowrap"
               >
                 <Mic className="h-3.5 w-3.5" />
-                <span>Voice Mode</span>
+                <span className="hidden sm:inline">Voice Mode</span>
               </button>
             </div>
           </header>
@@ -1668,6 +1670,7 @@ export default function App() {
           onClose={() => setVoiceOverlayOpen(false)}
         />
       </div>
+      <OfflineIndicator />
     </>
   );
 }

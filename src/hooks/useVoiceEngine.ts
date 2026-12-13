@@ -54,6 +54,23 @@ export interface BrowserVoiceOption {
 
 const ZERO_BARS = Array.from({ length: 24 }, () => 0.12);
 
+function createSafeAudioContext(preferredSampleRate?: number): AudioContext {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error('Audio playback is not supported in this mobile browser.');
+  }
+  if (preferredSampleRate) {
+    try {
+      return new AudioCtx({ sampleRate: preferredSampleRate });
+    } catch {
+      return new AudioCtx();
+    }
+  }
+  return new AudioCtx();
+}
+
 export function useVoiceEngine(options: UseVoiceEngineOptions) {
   const [ttsState, setTtsState] = useState<TtsPlaybackState>('idle');
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -464,7 +481,7 @@ export function useVoiceEngine(options: UseVoiceEngineOptions) {
       ttsAbortRef.current = controller;
 
       try {
-        const audioCtx = new AudioContext({ sampleRate: 24000 });
+        const audioCtx = createSafeAudioContext(24000);
         if (audioCtx.state === 'suspended') {
           await audioCtx.resume();
         }
@@ -749,8 +766,8 @@ export function useVoiceEngine(options: UseVoiceEngineOptions) {
       setMicPermission('granted');
       void refreshMicDevices();
 
-      const inputCtx = new AudioContext({ sampleRate: 16000 });
-      const outputCtx = new AudioContext({ sampleRate: 24000 });
+      const inputCtx = createSafeAudioContext(16000);
+      const outputCtx = createSafeAudioContext(24000);
       inputCtxRef.current = inputCtx;
       outputCtxRef.current = outputCtx;
       nextStartTimeRef.current = outputCtx.currentTime;
@@ -1010,7 +1027,7 @@ export function useVoiceEngine(options: UseVoiceEngineOptions) {
         void refreshMicDevices();
 
         // Live microphone meter loop while recording
-        const micCtx = new AudioContext();
+        const micCtx = createSafeAudioContext();
         const micSrc = micCtx.createMediaStreamSource(stream);
         const micAnalyser = micCtx.createAnalyser();
         micAnalyser.fftSize = 64;

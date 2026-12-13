@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cpu,
+  Download,
   Lock,
   RefreshCw,
   Server,
@@ -17,7 +18,7 @@ import type {
   UsageSummaryPayload,
   WorkspaceTab,
 } from '../types/strange';
-import { apiJson } from '../utils/api';
+import { apiFetch, apiJson, downloadBlob } from '../utils/api';
 
 interface AdminOverviewResponse {
   version: string;
@@ -70,6 +71,7 @@ export const AdminControlView: React.FC<AdminControlViewProps> = ({
   const [disabledTabs, setDisabledTabs] = useState<WorkspaceTab[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [downloadingSource, setDownloadingSource] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState('');
 
@@ -152,15 +154,42 @@ export const AdminControlView: React.FC<AdminControlViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadOverview()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A0F1A] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={downloadingSource}
+            onClick={async () => {
+              setDownloadingSource(true);
+              setError(null);
+              try {
+                const resp = await apiFetch('/api/owner/source-bundle');
+                if (!resp.ok) throw new Error('Unable to export source archive');
+                const blob = await resp.blob();
+                const cd = resp.headers.get('content-disposition') || '';
+                const match = cd.match(/filename="([^"]+)"/);
+                downloadBlob(match?.[1] || 'strange11-v3-source.zip', blob, 'application/zip');
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Source archive download failed');
+              } finally {
+                setDownloadingSource(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-600 dark:text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{downloadingSource ? 'Packing...' : 'Export Source (.ZIP)'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void loadOverview()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A0F1A] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {/* System Health + Aggregate Workspace Counts */}

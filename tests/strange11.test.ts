@@ -764,6 +764,62 @@ test('V3 Knowledge Retrieval, AI Compare Validation & Admin Control RBAC', async
   }
 });
 
+test('CORS Preflight & Owner-Locked Full Source ZIP Export', async () => {
+  // CORS preflight for cross-origin mobile / PWA requests
+  const preflight = await fetch(`${baseUrl}/api/health`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://strange11.example.com',
+      'Access-Control-Request-Method': 'POST',
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://strange11.example.com');
+  assert.ok(preflight.headers.get('access-control-allow-methods')?.includes('OPTIONS'));
+  assert.ok(preflight.headers.get('access-control-allow-headers')?.includes('X-Owner-Token'));
 
+  // Locked source export must return 403
+  const lockedBundle = await api('/api/owner/source-bundle');
+  assert.equal(lockedBundle.status, 403);
 
+  const prevOwnerEnv = process.env.OWNER_ACCESS_CODE;
+  process.env.OWNER_ACCESS_CODE = 'test-bundle-owner-code';
+  try {
+    const unlock = await api('/api/owner/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ passcode: 'test-bundle-owner-code' }),
+    });
+    assert.equal(unlock.status, 200);
+    const ownerToken = unlock.json.ownerToken as string;
+    assert.ok(ownerToken);
 
+    const bundleRes = await fetch(`${baseUrl}/api/owner/source-bundle`, {
+      headers: { 'X-Owner-Token': ownerToken },
+    });
+    assert.equal(bundleRes.status, 200);
+    assert.ok(bundleRes.headers.get('content-type')?.includes('application/zip'));
+    assert.ok(bundleRes.headers.get('content-disposition')?.includes('.zip'));
+
+    const arrayBuf = await bundleRes.arrayBuffer();
+    const zip = await JSZip.loadAsync(arrayBuf);
+    const entries = Object.keys(zip.files);
+
+    assert.ok(entries.includes('package.json'));
+    assert.ok(entries.includes('server.ts'));
+    assert.ok(entries.includes('src/App.tsx'));
+    assert.ok(entries.includes('MIGRATION_GUIDE.md'));
+    assert.equal(
+      entries.some((name) => /(^|\/)\.env($|\.)/i.test(name) && !name.endsWith('.env.example')),
+      false,
+      'Must never include .env secret files in source bundle'
+    );
+    assert.equal(
+      entries.some((name) => name.startsWith('data/') || name.startsWith('node_modules/') || name.startsWith('dist/')),
+      false,
+      'Must exclude runtime data, node_modules, and build artifacts'
+    );
+  } finally {
+    if (prevOwnerEnv === undefined) delete process.env.OWNER_ACCESS_CODE;
+    else process.env.OWNER_ACCESS_CODE = prevOwnerEnv;
+  }
+});

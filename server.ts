@@ -59,6 +59,7 @@ import {
   verifyOwnerPasscode,
   verifyOwnerToken,
 } from './server/storage/ownerVault.ts';
+import { createOwnerSourceBundle } from './server/storage/sourceExporter.ts';
 import {
   applyPronunciationNormalization,
   buildSpeechStyleDirective,
@@ -110,6 +111,23 @@ const PORT = Number(process.env.PORT || 3000);
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '25mb' }));
+
+// Cross-origin & PWA preflight support for mobile clients and static GitHub Pages frontends
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  res.setHeader('Access-Control-Allow-Origin', origin || '*');
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, X-Owner-Token'
+  );
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  return next();
+});
 
 // Simple sliding-window rate limiter for /api/*
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -369,6 +387,26 @@ app.post('/api/owner/lock', (_req, res) => {
     detail: 'Owner Mode session locked by user.',
   });
   res.json({ ok: true, ownerUnlocked: false });
+});
+
+// Owner-Only Full Project Source Archive Export (excludes secrets & runtime data)
+app.get('/api/owner/source-bundle', requireOwnerAuth, async (_req, res) => {
+  try {
+    const bundle = await createOwnerSourceBundle();
+    appendAuditLog({
+      action: 'owner.source_bundle_exported',
+      actor: 'owner',
+      detail: `Exported complete source archive (${bundle.fileCount} files).`,
+    });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${bundle.filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(bundle.buffer);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to generate source archive.',
+    });
+  }
 });
 
 // Owner-Only Admin Control Center Routes

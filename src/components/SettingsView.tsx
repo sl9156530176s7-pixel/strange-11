@@ -33,6 +33,7 @@ import type {
 } from '../types/strange';
 import { apiFetch, apiJson, downloadBlob, setAuthToken } from '../utils/api';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -255,6 +256,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const [sourceDownloading, setSourceDownloading] = useState(false);
+
+  const handleDownloadSourceBundle = async () => {
+    setSourceDownloading(true);
+    setAuthMessage('');
+    try {
+      const resp = await apiFetch('/api/owner/source-bundle');
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Owner authentication required for source export.');
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get('content-disposition') || '';
+      const match = cd.match(/filename="([^"]+)"/);
+      downloadBlob(match?.[1] || 'strange11-v3-source.zip', blob, 'application/zip');
+      setAuthMessage('Full source code archive (.ZIP) downloaded.');
+    } catch (err) {
+      setAuthMessage(err instanceof Error ? err.message : 'Source archive download failed');
+    } finally {
+      setSourceDownloading(false);
+    }
+  };
+
   const handleToggleNotifications = async (enabled: boolean) => {
     if (enabled && 'Notification' in window && Notification.permission === 'default') {
       await Notification.requestPermission();
@@ -273,14 +297,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Customize interface appearance, AI behavior, name-only privacy, and Owner access.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onOpenCustomize}
-          className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          <span>Customize STRANGE 11</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={onOpenCustomize}
+            className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Customize STRANGE 11</span>
+          </button>
+        </div>
       </div>
 
       {/* Appearance, Startup, Accessibility & Language */}
@@ -918,9 +945,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </button>
                   </form>
                 ) : (
-                  <p className="text-[11px] text-emerald-400">
-                    Owner session active. Coding Studio, Customize Core Controls, and Exports are unlocked.
-                  </p>
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] text-emerald-400">
+                      Owner session active. Coding Studio, Customize Core Controls, and Exports are unlocked.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={sourceDownloading}
+                      onClick={() => void handleDownloadSourceBundle()}
+                      className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-600 dark:text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>
+                        {sourceDownloading
+                          ? 'Preparing Source Archive...'
+                          : 'Download Full Source Code (.ZIP)'}
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
