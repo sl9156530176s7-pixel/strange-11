@@ -1,0 +1,192 @@
+// In-memory bearer token mirror (never written to localStorage/sessionStorage) paired with HttpOnly cookie
+let memorySessionToken: string | null = null;
+
+export function setMemorySessionToken(token: string | null): void {
+  memorySessionToken = token;
+}
+
+export function getMemorySessionToken(): string | null {
+  return memorySessionToken;
+}
+
+export async function apiFetch<T = Record<string, unknown>>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json');
+  }
+  headers.set('X-Requested-With', 'STRANGE11');
+  if (memorySessionToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${memorySessionToken}`);
+  }
+
+  const resp = await fetch(path, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
+
+  const text = await resp.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : {};
+  } catch {
+    parsed = { error: text || resp.statusText };
+  }
+
+  if (!resp.ok) {
+    const errMsg =
+      (parsed as { error?: string })?.error || `Request failed (${resp.status})`;
+    throw new Error(errMsg);
+  }
+
+  return parsed as T;
+}
+
+export async function apiDownloadBlob(
+  path: string,
+  options: RequestInit = {},
+  fallbackFilename = 'download'
+): Promise<void> {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  headers.set('X-Requested-With', 'STRANGE11');
+  if (memorySessionToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${memorySessionToken}`);
+  }
+
+  const resp = await fetch(path, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => resp.statusText);
+    throw new Error(errText || 'Download failed.');
+  }
+
+  const blob = await resp.blob();
+  const cd = resp.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export interface StreamCallbacks {
+  onMeta?: (meta: { conversationId: string | null; temporary: boolean; title?: string }) => void;
+  onChunk?: (text: string) => void;
+  onDone?: (done: {
+    conversationId: string | null;
+    messageId: string;
+    modelUsed: string;
+    providerUsed: string;
+    sources: Array<{ title: string; uri: string; origin: 'live_web' | 'url_context' | 'document' }>;
+    toolEvents?: Array<{ name: string; summary: string }>;
+    liveGrounded: boolean;
+    title?: string;
+  }) => void;
+}
+
+export async function streamSsePost(
+  path: string,
+  body: Record<string, unknown>,
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'STRANGE11',
+  });
+  if (memorySessionToken) {
+    headers.set('Authorization', `Bearer ${memorySessionToken}`);
+  }
+
+  const resp = await fetch(path, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    credentials: 'include',
+    signal,
+  });
+
+  if (!resp.ok || !resp.body) {
+    const errText = await resp.text().catch(() => resp.statusText);
+    let msg = errText;
+    try {
+      const parsed = JSON.parse(errText) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      // keep raw
+    }
+    throw new Error(msg || `Stream request failed (${resp.status})`);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() || '';
+
+    for (const block of blocks) {
+      const lines = block.split('\n');
+      let eventName = 'message';
+      let dataStr = '';
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataStr += line.slice(5).trim();
+        }
+      }
+      if (!dataStr) continue;
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(dataStr) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      if (eventName === 'error') {
+        throw new Error(String(payload.error || 'Streaming error'));
+      }
+      if (eventName === 'meta') {
+        callbacks.onMeta?.(payload as Parameters<NonNullable<StreamCallbacks['onMeta']>>[0]);
+      } else if (eventName === 'chunk') {
+        callbacks.onChunk?.(String(payload.text || ''));
+      } else if (eventName === 'done') {
+        callbacks.onDone?.(payload as Parameters<NonNullable<StreamCallbacks['onDone']>>[0]);
+      }
+    }
+  }
+}
+
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const comma = res.indexOf(',');
+      resolve(comma >= 0 ? res.slice(comma + 1) : res);
+    };
+    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}

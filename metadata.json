@@ -1,6 +1,6 @@
 {
   "name": "STRANGE 11",
-  "description": "STRANGE 11 – Next Generation Personal AI Assistant by STRANGE CREATION. Beyond Commands. Beyond Intelligence.",
+  "description": "STRANGE 11 — One AI. Multiple Intelligences. Unlimited Possibilities. Created by Soham Lokhande at STRANGE CREATION.",
   "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
