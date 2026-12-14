@@ -9,17 +9,22 @@ import {
   Save,
   Shield,
   Trash2,
+  Upload,
   Volume2,
   XCircle,
 } from 'lucide-react';
 import { AuthUser, ModelInfo, UserPreferences } from '../../types/platform.ts';
-import { apiDownloadBlob, apiFetch } from '../../services/apiClient.ts';
+import { apiDownloadBlob, apiFetch, isStaticModeWithoutBackend } from '../../services/apiClient.ts';
+import {
+  downloadPersonalWorkspaceZip,
+  importPersonalWorkspaceArchive,
+} from '../../services/localVault.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
 
 interface NeonStatusData {
   configured: boolean;
   connected: boolean;
-  activeStorage: 'neon-postgresql+sqlite' | 'sqlite-local';
+  activeStorage: 'neon-postgresql+sqlite' | 'sqlite-local' | 'on-device-private-vault';
   latencyMs?: number;
   pgVersion?: string;
   dbName?: string;
@@ -113,6 +118,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [savedMsg, setSavedMsg] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveMsg, setArchiveMsg] = useState('');
+  const restoreInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const showLegacyEmail = Boolean(
     user.email && !user.email.endsWith('@workspace.strange11.local')
@@ -231,6 +239,60 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setError(err instanceof Error ? err.message : 'Neon workspace sync failed.');
     } finally {
       setDbBusy(false);
+    }
+  };
+
+  const handleDownloadPersonalZip = async () => {
+    setArchiveBusy(true);
+    setArchiveMsg('');
+    setError('');
+    try {
+      if (isStaticModeWithoutBackend(user)) {
+        await downloadPersonalWorkspaceZip();
+      } else {
+        const [acct, nbs, files] = await Promise.all([
+          apiFetch<{
+            user: AuthUser;
+            conversations: Array<{ id: string; projectId: string | null; title: string; mode: string; provider: string; model: string; pinned: boolean; createdAt: string; updatedAt: string; messages?: Array<{ id: string; conversationId: string; role: 'user' | 'assistant'; content: string; modelUsed: string; providerUsed: string; sources: []; attachments: []; createdAt: string }> }>;
+            projects: Array<{ id: string; name: string; description: string; instructions: string; savedOutputs: Array<{ id: string; title: string; content: string; createdAt: string }>; createdAt: string; updatedAt: string }>;
+            memories: Array<{ id: string; projectId: string | null; category: string; content: string; createdAt: string; updatedAt: string }>;
+          }>('/api/auth/export-account').catch(() => null),
+          apiFetch<{ notebooks: Array<{ id: string; projectId: string | null; title: string; language: 'python' | 'javascript' | 'typescript'; cells: Array<{ id: string; type: 'code' | 'markdown'; source: string; outputs: []; executionCount: number | null; status: 'idle' }>; createdAt: string; updatedAt: string }> }>('/api/notebooks').catch(() => ({ notebooks: [] })),
+          apiFetch<{ files: Array<{ id: string; projectId: string | null; originalName: string; mimeType: string; sizeBytes: number; previewType: 'text' | 'table' | 'image' | 'pdf'; extractedText: string; metadata: Record<string, unknown>; createdAt: string }> }>('/api/files').catch(() => ({ files: [] })),
+        ]);
+        await downloadPersonalWorkspaceZip({
+          user: acct?.user ?? user,
+          conversations: acct?.conversations || [],
+          projects: acct?.projects || [],
+          memories: acct?.memories || [],
+          notebooks: nbs.notebooks || [],
+          files: files.files || [],
+        });
+      }
+      setArchiveMsg('Downloaded complete .ZIP archive of all your files & personal data.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to build .ZIP archive.');
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
+
+  const handleRestoreArchive = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setArchiveBusy(true);
+    setArchiveMsg('');
+    setError('');
+    try {
+      const stats = await importPersonalWorkspaceArchive(file);
+      setArchiveMsg(
+        `Restored ${stats.importedChats} chat(s), ${stats.importedNotebooks} notebook(s), ${stats.importedFiles} file(s), and ${stats.importedMemories} memor${stats.importedMemories === 1 ? 'y' : 'ies'} to this device.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Backup restore failed.');
+    } finally {
+      setArchiveBusy(false);
+      e.target.value = '';
     }
   };
 
@@ -552,16 +614,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <span>
                 {dbStatus.connected
                   ? `Neon Connected (${dbStatus.latencyMs ?? 0} ms)`
-                  : dbStatus.configured
-                    ? 'Configured (Connection Error)'
-                    : 'Local SQLite Active (Neon DATABASE_URL Not Set)'}
+                  : dbStatus.activeStorage === 'on-device-private-vault'
+                    ? 'On-Device Private Vault Active (Browser Local)'
+                    : dbStatus.configured
+                      ? 'Configured (Connection Error)'
+                      : 'Local SQLite Active (Neon DATABASE_URL Not Set)'}
               </span>
             </span>
           )}
         </div>
 
         <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-          STRANGE 11 always runs reliably on local persistent SQLite. When server <code className="font-mono">DATABASE_URL</code> points to a Neon Serverless PostgreSQL database, usage records and workspace backups can be migrated and synced securely without exposing credentials to the browser.
+          {dbStatus?.activeStorage === 'on-device-private-vault'
+            ? 'In standalone & downloaded web mode, all conversations, files, notebooks, projects, and memories stay strictly inside your personal browser storage on this device—never mixed with any other user.'
+            : 'STRANGE 11 always runs reliably on local persistent SQLite. When server DATABASE_URL points to a Neon Serverless PostgreSQL database, usage records and workspace backups can be migrated and synced securely without exposing credentials to the browser.'}
         </p>
 
         {dbStatus?.error && (
@@ -638,12 +704,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </section>
 
-      {/* Export & Start Fresh */}
+      {/* Export, Archive & Start Fresh */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B111E] p-6 space-y-4">
-        <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-          Workspace Data & Reset
-        </h3>
+        <div>
+          <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+            Personal Data Archive &amp; Reset
+          </h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+            Download a portable <code className="font-mono">.ZIP</code> bundle containing all your personal chats, files, notebooks, projects, and memories, or restore a saved backup on any device.
+          </p>
+        </div>
+
+        <input
+          ref={restoreInputRef}
+          type="file"
+          accept=".zip,.json"
+          className="hidden"
+          onChange={(e) => void handleRestoreArchive(e)}
+        />
+
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={archiveBusy}
+            onClick={() => void handleDownloadPersonalZip()}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{archiveBusy ? 'Packaging...' : 'Download All My Files & Data (.ZIP)'}</span>
+          </button>
+
+          {isStaticModeWithoutBackend(user) && (
+            <button
+              type="button"
+              disabled={archiveBusy}
+              onClick={() => restoreInputRef.current?.click()}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:border-sky-500 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Restore Backup (.ZIP / .JSON)</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() =>
@@ -652,7 +754,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:border-sky-500 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export Workspace Data (.JSON)</span>
+            <span>Export JSON Backup</span>
           </button>
 
           {!confirmDelete ? (
@@ -683,6 +785,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           )}
         </div>
+        {archiveMsg && <div className="text-xs text-emerald-500">{archiveMsg}</div>}
       </section>
     </div>
   );

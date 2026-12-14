@@ -66,7 +66,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onReplayIntro }) => {
           <div className="flex items-center gap-2.5">
             <Smartphone className="w-5 h-5 text-sky-400" />
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-              Install Across Devices (PWA)
+              Download &amp; Run on Any Platform (PWA + On-Device AI)
             </h3>
           </div>
           <PWAInstallButton />
@@ -74,12 +74,12 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onReplayIntro }) => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-slate-600 dark:text-slate-300">
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#05070B] p-4 space-y-1.5">
-            <div className="font-semibold text-slate-900 dark:text-white">Android & Desktop (Chrome / Edge)</div>
-            <p>Click <strong>Install App</strong> above or select Install from your browser address bar for a dedicated standalone window.</p>
+            <div className="font-semibold text-slate-900 dark:text-white">Android, Windows, macOS &amp; Linux</div>
+            <p>Click <strong>Install App</strong> above to download STRANGE 11 with all offline shell files, Python/TypeScript sandbox, and on-device WebGPU/WASM AI directly onto your device.</p>
           </div>
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#05070B] p-4 space-y-1.5">
-            <div className="font-semibold text-slate-900 dark:text-white">iPhone & iPad (Safari)</div>
-            <p>Tap <strong>Share</strong> in Safari and choose <strong>Add to Home Screen</strong>. Cloud AI requires internet; offline mode preserves the cached app shell.</p>
+            <div className="font-semibold text-slate-900 dark:text-white">iPhone &amp; iPad (Safari)</div>
+            <p>Tap <strong>Share</strong> in Safari and choose <strong>Add to Home Screen</strong>. All personal chats, files, notebooks, and backups stay exclusively on your own device.</p>
           </div>
         </div>
       </section>
@@ -88,13 +88,13 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onReplayIntro }) => {
         <div className="flex items-center gap-2.5">
           <ShieldCheck className="w-5 h-5 text-emerald-500" />
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-            Safety, Privacy & Architecture Guarantees
+            Safety, Privacy &amp; Personal Data Ownership
           </h3>
         </div>
         <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-2 list-disc pl-5">
           <li>Anyone who installs STRANGE 11 enters with just their name—no email, password, or personal credentials are ever required.</li>
-          <li>Each browser receives an isolated per-device workspace session, while all AI API keys remain strictly on the backend server.</li>
-          <li>Notebook code executes inside sandboxed browser Web Workers with strict timeouts—never on the application server.</li>
+          <li>When installed from the web, every user&apos;s chats, uploaded files, projects, notebooks, and memories remain strictly private inside their own device storage (never shared across users), and can be exported anytime as a complete <code className="font-mono">.ZIP</code> archive in Settings.</li>
+          <li>Notebook code and on-device AI execute inside sandboxed browser Web Workers—never touching other users&apos; devices or exposing backend keys.</li>
           <li>Voice conversations request microphone access explicitly before listening and display true connection and speech states.</li>
         </ul>
       </section>

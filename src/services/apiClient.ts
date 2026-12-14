@@ -20,6 +20,15 @@ export function isStaticModeWithoutBackend(user?: { id?: string } | null): boole
   return Boolean(!API_BASE_URL && user?.id === 'static-browser-user');
 }
 
+export function isLocalDeviceVaultMode(): boolean {
+  if (API_BASE_URL || typeof window === 'undefined') return false;
+  try {
+    return Boolean(localStorage.getItem('strange11_static_user'));
+  } catch {
+    return false;
+  }
+}
+
 function formatFriendlyApiError(status: number, rawText: string, parsedJson?: unknown): string {
   const jsonErr = (parsedJson as { error?: string } | null)?.error;
   if (jsonErr && typeof jsonErr === 'string' && !jsonErr.trim().startsWith('<')) {
@@ -52,6 +61,11 @@ export async function apiFetch<T = Record<string, unknown>>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  if (isLocalDeviceVaultMode() && path !== '/api/auth/me' && path !== '/api/auth/quick-start') {
+    const { handleLocalApiFetch } = await import('./localVault.ts');
+    return handleLocalApiFetch<T>(path, options);
+  }
+
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
@@ -87,6 +101,12 @@ export async function apiDownloadBlob(
   options: RequestInit = {},
   fallbackFilename = 'download'
 ): Promise<void> {
+  if (isLocalDeviceVaultMode()) {
+    const { handleLocalDownloadBlob } = await import('./localVault.ts');
+    await handleLocalDownloadBlob(path, fallbackFilename);
+    return;
+  }
+
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
@@ -142,6 +162,12 @@ export async function streamSsePost(
   callbacks: StreamCallbacks,
   signal?: AbortSignal
 ): Promise<void> {
+  if (isLocalDeviceVaultMode()) {
+    const { handleLocalStreamPost } = await import('./localVault.ts');
+    await handleLocalStreamPost(path, body, callbacks, signal);
+    return;
+  }
+
   const headers = new Headers({
     'Content-Type': 'application/json',
     'X-Requested-With': 'STRANGE11',

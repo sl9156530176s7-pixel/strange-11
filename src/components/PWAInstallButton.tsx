@@ -79,7 +79,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
                 </div>
               )}
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Note: The application shell and cached pages load offline, while cloud AI models and live research require an active internet connection.
+                Installing downloads all STRANGE 11 app files onto your device for Android, iPhone, Windows, macOS, and Linux. In standalone mode, your chats, notebooks, files, and memories stay strictly private on your own device and can be exported anytime as a .ZIP archive in Settings.
               </p>
             </div>
 
