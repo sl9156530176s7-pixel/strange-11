@@ -16,6 +16,30 @@ export function resolveVoiceWsUrl(): string {
   return `${protocol}//${window.location.host}/ws/voice`;
 }
 
+export function isStaticModeWithoutBackend(user?: { id?: string } | null): boolean {
+  return Boolean(!API_BASE_URL && user?.id === 'static-browser-user');
+}
+
+function formatFriendlyApiError(status: number, rawText: string, parsedJson?: unknown): string {
+  const jsonErr = (parsedJson as { error?: string } | null)?.error;
+  if (jsonErr && typeof jsonErr === 'string' && !jsonErr.trim().startsWith('<')) {
+    return jsonErr;
+  }
+  const trimmed = rawText.trim();
+  const looksLikeHtml =
+    trimmed.startsWith('<') ||
+    /<html/i.test(trimmed) ||
+    /<!doctype/i.test(trimmed);
+
+  if (status === 405 || (looksLikeHtml && (status === 404 || status === 405))) {
+    return 'No STRANGE 11 backend API server is running on this static site (HTTP 405/404). Open the full-stack STRANGE 11 server URL or configure VITE_API_BASE_URL for cloud AI.';
+  }
+  if (looksLikeHtml) {
+    return `Backend returned an unexpected HTML response (${status || 'network error'}).`;
+  }
+  return trimmed || `Request failed (${status})`;
+}
+
 export function setMemorySessionToken(token: string | null): void {
   memorySessionToken = token;
 }
@@ -52,9 +76,7 @@ export async function apiFetch<T = Record<string, unknown>>(
   }
 
   if (!resp.ok) {
-    const errMsg =
-      (parsed as { error?: string })?.error || `Request failed (${resp.status})`;
-    throw new Error(errMsg);
+    throw new Error(formatFriendlyApiError(resp.status, text, parsed));
   }
 
   return parsed as T;
@@ -81,7 +103,7 @@ export async function apiDownloadBlob(
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => resp.statusText);
-    throw new Error(errText || 'Download failed.');
+    throw new Error(formatFriendlyApiError(resp.status, errText));
   }
 
   const blob = await resp.blob();
@@ -138,14 +160,13 @@ export async function streamSsePost(
 
   if (!resp.ok || !resp.body) {
     const errText = await resp.text().catch(() => resp.statusText);
-    let msg = errText;
+    let parsed: unknown = null;
     try {
-      const parsed = JSON.parse(errText) as { error?: string };
-      if (parsed.error) msg = parsed.error;
+      parsed = JSON.parse(errText);
     } catch {
-      // keep raw
+      // keep raw for HTML check
     }
-    throw new Error(msg || `Stream request failed (${resp.status})`);
+    throw new Error(formatFriendlyApiError(resp.status, errText, parsed));
   }
 
   const reader = resp.body.getReader();

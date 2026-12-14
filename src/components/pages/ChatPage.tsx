@@ -40,7 +40,13 @@ import {
   ProviderStatus,
   UserPreferences,
 } from '../../types/platform.ts';
-import { apiDownloadBlob, apiFetch, fileToBase64, streamSsePost } from '../../services/apiClient.ts';
+import {
+  apiDownloadBlob,
+  apiFetch,
+  fileToBase64,
+  isStaticModeWithoutBackend,
+  streamSsePost,
+} from '../../services/apiClient.ts';
 import { APP_ICON_URL } from '../../utils/assets.ts';
 import { MarkdownRenderer } from '../MarkdownRenderer.tsx';
 import { VoiceModeOverlay } from '../voice/VoiceModeOverlay.tsx';
@@ -372,6 +378,39 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     const attachmentsToSend = [...pendingAttachments];
     if (!overrideText) setInput('');
     setPendingAttachments([]);
+
+    if (isStaticModeWithoutBackend(user)) {
+      const userMsg: ChatMessage = {
+        id: `local_user_${Date.now()}`,
+        conversationId: 'static-local',
+        role: 'user',
+        content: promptToSend,
+        modelUsed: '',
+        providerUsed: '',
+        sources: [],
+        attachments: attachmentsToSend.map((a) => ({ name: a.name, mimeType: a.mimeType })),
+        createdAt: new Date().toISOString(),
+      };
+      const noticeMsg: ChatMessage = {
+        id: `local_info_${Date.now() + 1}`,
+        conversationId: 'static-local',
+        role: 'assistant',
+        content:
+          '**Static GitHub Pages Mode — Backend Server Required for Cloud AI**\n\n' +
+          'GitHub Pages only hosts static files (`HTML/CSS/JS`) and blocks `POST` API requests with `405 Not Allowed`, so live Gemini/OpenAI chat cannot run directly from `github.io` alone.\n\n' +
+          '**How to use live AI chat:**\n' +
+          '1. Open the full-stack STRANGE 11 server URL where Node.js + Gemini are running, **or**\n' +
+          '2. Deploy the STRANGE 11 backend (`server.ts`) and set `VITE_API_BASE_URL` in **GitHub Repository Settings → Secrets and variables → Actions → Variables**.\n\n' +
+          'Meanwhile, **Coding Lab** (Python/JS/TS browser sandbox) and **Voice Studio** (browser speech tools) work directly here in your browser.',
+        modelUsed: 'static-notice',
+        providerUsed: 'browser',
+        sources: [],
+        attachments: [],
+        createdAt: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, userMsg, noticeMsg]);
+      return;
+    }
 
     // When Image mode is active without attached image, generate an image cleanly via Creative Studio
     if (effectiveMode === 'vision' && attachmentsToSend.length === 0 && !opts?.regenerate) {
@@ -807,7 +846,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             </div>
           )}
 
-          {!currentModeStatus.available && (
+          {isStaticModeWithoutBackend(user) && (
+            <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 py-3 text-xs text-sky-800 dark:text-sky-200 flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-sky-500" />
+              <span>
+                <strong>Static Web Edition (GitHub Pages):</strong> No STRANGE 11 backend URL is connected (<code className="font-mono">VITE_API_BASE_URL</code> is unset). Live cloud AI chat requires the full-stack STRANGE 11 server; local browser Coding Lab and browser voice tools work here.
+              </span>
+            </div>
+          )}
+
+          {!currentModeStatus.available && !isStaticModeWithoutBackend(user) && (
             <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>

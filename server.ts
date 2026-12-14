@@ -26,14 +26,36 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '24mb' }));
 app.use(express.urlencoded({ extended: true, limit: '24mb' }));
 
-// CORS headers for cross-origin mobile / PWA requests without wildcard credentials
+// CORS headers for cross-origin mobile / PWA / GitHub Pages requests without wildcard credentials
+const EXTRA_CORS_HOSTS = new Set(
+  [
+    'sl9156530176s7-pixel.github.io',
+    ...(process.env.CORS_ORIGINS || '')
+      .split(',')
+      .map((s) => {
+        const trimmed = s.trim();
+        if (!trimmed) return '';
+        try {
+          return new URL(trimmed).host;
+        } catch {
+          return trimmed.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+        }
+      }),
+  ].filter(Boolean)
+);
+
 app.use('/api', (req, res, next) => {
   const origin = req.headers.origin;
   const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
   if (origin && host) {
     try {
       const originHost = new URL(origin).host;
-      if (originHost === host || originHost.startsWith('localhost') || originHost.startsWith('127.0.0.1')) {
+      if (
+        originHost === host ||
+        originHost.startsWith('localhost') ||
+        originHost.startsWith('127.0.0.1') ||
+        EXTRA_CORS_HOSTS.has(originHost)
+      ) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Credentials', 'true');
