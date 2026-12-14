@@ -41,6 +41,7 @@ import {
   UserPreferences,
 } from '../../types/platform.ts';
 import { apiDownloadBlob, apiFetch, fileToBase64, streamSsePost } from '../../services/apiClient.ts';
+import { APP_ICON_URL } from '../../utils/assets.ts';
 import { MarkdownRenderer } from '../MarkdownRenderer.tsx';
 import { VoiceModeOverlay } from '../voice/VoiceModeOverlay.tsx';
 
@@ -820,7 +821,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             <div className="py-10 sm:py-16 space-y-8">
               <div className="text-center space-y-3">
                 <img
-                  src="/icon.svg"
+                  src={APP_ICON_URL}
                   alt="STRANGE 11"
                   className="w-11 h-11 rounded-2xl mx-auto shadow-lg"
                   referrerPolicy="no-referrer"
@@ -944,7 +945,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                 <div className="w-full space-y-2.5">
                   <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <img
-                      src="/icon.svg"
+                      src={APP_ICON_URL}
                       alt="STRANGE 11"
                       className="w-5 h-5 rounded-md"
                       referrerPolicy="no-referrer"
@@ -1068,7 +1069,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             <div className="space-y-2.5">
               <div className="flex items-center gap-2 text-xs text-sky-500 font-medium">
                 <img
-                  src="/icon.svg"
+                  src={APP_ICON_URL}
                   alt="STRANGE 11"
                   className="w-5 h-5 rounded-md"
                   referrerPolicy="no-referrer"

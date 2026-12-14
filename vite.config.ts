@@ -4,8 +4,26 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function resolveBasePath(): string {
+  const explicit = process.env.VITE_BASE_PATH?.trim();
+  if (explicit) {
+    const withLeading = explicit.startsWith('/') ? explicit : `/${explicit}`;
+    return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+  }
+  if (process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_REPOSITORY) {
+    const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
+    if (repo && repo !== `${owner}.github.io`) {
+      return `/${repo}/`;
+    }
+  }
+  return '/';
+}
+
 export default defineConfig(() => {
+  const base = resolveBasePath();
+
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -19,7 +37,7 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: '/',
+          id: base,
           name: 'STRANGE 11 — AI Platform',
           short_name: 'STRANGE 11',
           description:
@@ -28,23 +46,23 @@ export default defineConfig(() => {
           background_color: '#05070B',
           display: 'standalone',
           orientation: 'any',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${base}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${base}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${base}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -90,6 +108,7 @@ export default defineConfig(() => {
     server: {
       allowedHosts: true as const,
       hmr: process.env.ENABLE_HMR === 'true',
+      ws: process.env.ENABLE_HMR === 'true' ? {} : (false as const),
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };

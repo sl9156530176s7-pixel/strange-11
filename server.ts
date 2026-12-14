@@ -92,13 +92,36 @@ async function startServer() {
         middlewareMode: true,
         allowedHosts: true,
         hmr: false,
-        ws: {
-          server: httpServer,
-          path: '/__vite_ws',
-        },
+        ws: false,
       },
       appType: 'spa',
     });
+
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const safeCode = result.code
+          .replace('let isConnected = !invokeableTransport.connect;', 'let isConnected = true;')
+          .replace(
+            'ws.send(JSON.stringify(data));',
+            'if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));'
+          )
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* Vite HMR WebSocket disabled */'
+          );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(safeCode);
+      } catch {
+        next();
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AIModeId, AuthUser, Conversation, PageId, UserPreferences } from './types/platform.ts';
 import { apiFetch, setMemorySessionToken } from './services/apiClient.ts';
+import { APP_ICON_URL } from './utils/assets.ts';
 import { CinematicIntro } from './components/intro/CinematicIntro.tsx';
 import { NameWelcomePortal } from './components/auth/NameWelcomePortal.tsx';
 import { AppShell } from './components/layout/AppShell.tsx';
@@ -50,7 +51,17 @@ export function App() {
         if (active) setUser(res.user);
       })
       .catch(() => {
-        if (active) setUser(null);
+        if (!active) return;
+        try {
+          const cached = localStorage.getItem('strange11_static_user');
+          if (cached) {
+            setUser(JSON.parse(cached) as AuthUser);
+            return;
+          }
+        } catch {
+          // ignore storage errors
+        }
+        setUser(null);
       })
       .finally(() => {
         if (active) setBooting(false);
@@ -107,6 +118,14 @@ export function App() {
       preferences: { ...user.preferences, ...prefs },
     };
     setUser(optimistic);
+    if (user.id === 'static-browser-user') {
+      try {
+        localStorage.setItem('strange11_static_user', JSON.stringify(optimistic));
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
     try {
       const res = await apiFetch<{ user: AuthUser }>('/api/auth/profile', {
         method: 'PATCH',
@@ -189,7 +208,7 @@ export function App() {
       <div className="min-h-[100dvh] bg-[#05070B] text-slate-200 flex items-center justify-center">
         <div className="text-center space-y-3">
           <img
-            src="/icon.svg"
+            src={APP_ICON_URL}
             alt="STRANGE 11"
             className="w-12 h-12 rounded-xl mx-auto"
             referrerPolicy="no-referrer"

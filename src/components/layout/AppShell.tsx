@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { AuthUser, Conversation, PageId } from '../../types/platform.ts';
+import { APP_ICON_URL } from '../../utils/assets.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
 
 interface WorkspaceLink {
@@ -236,7 +237,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
           >
             <img
-              src="/icon.svg"
+              src={APP_ICON_URL}
               alt="STRANGE 11"
               className="w-8 h-8 rounded-lg shrink-0"
               referrerPolicy="no-referrer"

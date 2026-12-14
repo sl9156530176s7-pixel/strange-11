@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowRight, Play, ShieldCheck } from 'lucide-react';
 import { AuthUser } from '../../types/platform.ts';
-import { apiFetch, setMemorySessionToken } from '../../services/apiClient.ts';
+import { API_BASE_URL, apiFetch, setMemorySessionToken } from '../../services/apiClient.ts';
+import { APP_ICON_URL } from '../../utils/assets.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
 
 interface NameWelcomePortalProps {
@@ -32,9 +33,49 @@ export const NameWelcomePortal: React.FC<NameWelcomePortalProps> = ({
         body: JSON.stringify({ name: clean }),
       });
       setMemorySessionToken(res.token);
+      try {
+        localStorage.removeItem('strange11_static_user');
+      } catch {
+        // ignore storage errors
+      }
       onReady(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not initialize workspace.');
+      // On static hosting (e.g. GitHub Pages without VITE_API_BASE_URL), allow browser-local workspace entry
+      const errMsg = err instanceof Error ? err.message : '';
+      const looksStaticMissingApi =
+        !API_BASE_URL &&
+        (errMsg.includes('404') || errMsg.includes('405') || errMsg.includes('Failed to fetch'));
+      if (looksStaticMissingApi) {
+        const staticUser: AuthUser = {
+          id: 'static-browser-user',
+          email: 'local@strange11.browser',
+          name: clean,
+          memoryEnabled: false,
+          createdAt: new Date().toISOString(),
+          preferences: {
+            theme: 'dark',
+            reducedMotion: false,
+            defaultMode: 'auto',
+            defaultProvider: 'gemini',
+            defaultModel: 'gemini-2.5-flash',
+            voiceName: 'Zephyr',
+            voiceSpeed: 1,
+            voiceLanguage: 'en-US',
+            voiceStyle: 'Natural',
+            voiceVolume: 0.9,
+            voiceExpressiveness: 'balanced',
+            voiceEngine: 'browser',
+          },
+        };
+        try {
+          localStorage.setItem('strange11_static_user', JSON.stringify(staticUser));
+        } catch {
+          // ignore storage errors
+        }
+        onReady(staticUser);
+        return;
+      }
+      setError(errMsg || 'Could not initialize workspace.');
     } finally {
       setLoading(false);
     }
@@ -45,7 +86,7 @@ export const NameWelcomePortal: React.FC<NameWelcomePortalProps> = ({
       <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <img
-            src="/icon.svg"
+            src={APP_ICON_URL}
             alt="STRANGE 11"
             className="w-9 h-9 rounded-xl"
             referrerPolicy="no-referrer"

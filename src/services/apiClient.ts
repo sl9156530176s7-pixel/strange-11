@@ -1,6 +1,21 @@
 // In-memory bearer token mirror (never written to localStorage/sessionStorage) paired with HttpOnly cookie
 let memorySessionToken: string | null = null;
 
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return API_BASE_URL ? `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}` : path;
+}
+
+export function resolveVoiceWsUrl(): string {
+  if (API_BASE_URL) {
+    return `${API_BASE_URL.replace(/^http/i, 'ws')}/ws/voice`;
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws/voice`;
+}
+
 export function setMemorySessionToken(token: string | null): void {
   memorySessionToken = token;
 }
@@ -22,7 +37,7 @@ export async function apiFetch<T = Record<string, unknown>>(
     headers.set('Authorization', `Bearer ${memorySessionToken}`);
   }
 
-  const resp = await fetch(path, {
+  const resp = await fetch(resolveApiUrl(path), {
     ...options,
     headers,
     credentials: 'include',
@@ -59,7 +74,7 @@ export async function apiDownloadBlob(
     headers.set('Authorization', `Bearer ${memorySessionToken}`);
   }
 
-  const resp = await fetch(path, {
+  const resp = await fetch(resolveApiUrl(path), {
     ...options,
     headers,
     credentials: 'include',
@@ -113,7 +128,7 @@ export async function streamSsePost(
     headers.set('Authorization', `Bearer ${memorySessionToken}`);
   }
 
-  const resp = await fetch(path, {
+  const resp = await fetch(resolveApiUrl(path), {
     method: 'POST',
     headers,
     body: JSON.stringify(body),

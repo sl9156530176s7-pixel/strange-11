@@ -20,8 +20,10 @@ import {
   apiFetch,
   fileToBase64,
   getMemorySessionToken,
+  resolveVoiceWsUrl,
   streamSsePost,
 } from '../../services/apiClient.ts';
+import { APP_ICON_URL } from '../../utils/assets.ts';
 import { HolographicBrain3D } from './HolographicBrain3D.tsx';
 
 export type VoiceCoreState =
@@ -401,8 +403,7 @@ export const VoiceModeOverlay: React.FC<VoiceModeOverlayProps> = ({
     source.connect(processor);
     processor.connect(inputCtx.destination);
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/voice`);
+    const ws = new WebSocket(resolveVoiceWsUrl());
     wsRef.current = ws;
 
     const contextSummary = recentMessages
@@ -926,7 +927,7 @@ export const VoiceModeOverlay: React.FC<VoiceModeOverlayProps> = ({
       <header className="relative z-10 flex items-center justify-between gap-4 px-4 sm:px-8 py-4 border-b border-slate-800/70">
         <div className="flex items-center gap-3 min-w-0">
           <img
-            src="/icon.svg"
+            src={APP_ICON_URL}
             alt="STRANGE 11"
             className="w-8 h-8 rounded-lg shrink-0"
             referrerPolicy="no-referrer"

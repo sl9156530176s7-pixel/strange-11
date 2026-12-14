@@ -1,6 +1,7 @@
 import React from 'react';
 import { Play, ShieldCheck, Smartphone } from 'lucide-react';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
+import { APP_ICON_URL } from '../../utils/assets.ts';
 
 interface AboutPageProps {
   onReplayIntro?: () => void;
@@ -13,7 +14,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onReplayIntro }) => {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <img
-              src="/icon.svg"
+              src={APP_ICON_URL}
               alt="STRANGE 11"
               className="w-14 h-14 rounded-xl"
               referrerPolicy="no-referrer"

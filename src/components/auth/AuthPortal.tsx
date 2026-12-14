@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, KeyRound, Lock, Mail, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { AuthUser } from '../../types/platform.ts';
 import { apiFetch, setMemorySessionToken } from '../../services/apiClient.ts';
+import { APP_ICON_URL } from '../../utils/assets.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
 
 interface AuthPortalProps {
@@ -118,7 +119,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onAuthenticated }) => {
     <div className="min-h-[100dvh] bg-[#05070B] text-slate-100 flex flex-col justify-between p-4 sm:p-8">
       <div className="flex items-center justify-between max-w-6xl w-full mx-auto">
         <div className="flex items-center gap-3">
-          <img src="/icon.svg" alt="STRANGE 11" className="w-9 h-9 rounded-lg" referrerPolicy="no-referrer" />
+          <img src={APP_ICON_URL} alt="STRANGE 11" className="w-9 h-9 rounded-lg" referrerPolicy="no-referrer" />
           <span className="font-display text-lg font-bold tracking-tight text-white">STRANGE 11</span>
         </div>
         <PWAInstallButton compact />
